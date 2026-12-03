@@ -1,6 +1,11 @@
 # Increment dev version in DESCRIPTION file
-# This script reads the VERSION from DESCRIPTION, checks if it matches the dev pattern
-# (x.y.z.9nnn), and increments the dev number by 1 if so.
+# This script reads the VERSION from DESCRIPTION and
+#  - increments the dev number by 1 when the version already belongs to a dev
+#    series (x.y.z.9nnn);
+#  - opens the first dev version of a new series (x.y.z.9000) when the version
+#    is a release version, i.e. just after a release has been merged back into
+#    the dev branch (#214);
+#  - leaves any other version unchanged.
 
 increment_dev_version <- function() {
   desc_path <- "DESCRIPTION"
@@ -20,28 +25,30 @@ increment_dev_version <- function() {
 
   cat(sprintf("[dev-version] Current version: %s\n", old_version))
 
-  # Check if version matches dev pattern x.y.z.9nnn
+  # Version patterns: the script must stay aligned with the version numbers
+  # handled in CONTRIBUTING.md (release x.y.z, dev x.y.z.9nnn).
   dev_pattern <- "^([0-9]+\\.[0-9]+\\.[0-9]+)\\.9([0-9]{3})$"
-  match_result <- regmatches(old_version, regexpr(dev_pattern, old_version))
+  release_pattern <- "^([0-9]+\\.[0-9]+\\.[0-9]+)$"
 
-  if (match_result == "") {
+  if (grepl(dev_pattern, old_version)) {
+    # Parse base version and dev number, then increment the dev number
+    base_version <- sub("\\.9[0-9]{3}$", "", old_version)
+    dev_number <- as.integer(sub("^.*\\.9", "", old_version))
+    # Format new version (maintaining 3-digit zero-padded format)
+    new_version <- sprintf("%s.9%03d", base_version, dev_number + 1L)
+  } else if (grepl(release_pattern, old_version)) {
+    # A release version on the dev branch means a release was just merged back
+    # into it: start the matching dev series.
+    new_version <- sub(release_pattern, "\\1.9000", old_version)
+  } else {
     warning(
       "[dev-version] Version '",
       old_version,
-      "' does not match dev pattern (x.y.z.9nnn). Leaving unchanged."
+      "' is neither a dev version (x.y.z.9nnn) nor a release version (x.y.z). ",
+      "Leaving unchanged."
     )
     return(invisible(NULL))
   }
-
-  # Parse base version and dev number
-  base_version <- sub("\\.9[0-9]{3}$", "", old_version)
-  dev_number <- as.integer(sub("^.*\\.9", "", old_version))
-
-  # Increment dev number
-  new_dev_number <- dev_number + 1
-
-  # Format new version (maintaining 3-digit zero-padded format)
-  new_version <- sprintf("%s.9%03d", base_version, new_dev_number)
 
   cat(sprintf("[dev-version] New version:     %s\n", new_version))
 
