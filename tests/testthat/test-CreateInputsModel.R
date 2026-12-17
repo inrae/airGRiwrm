@@ -469,3 +469,92 @@ test_that("PrecipScale should accept assignation by node #187", {
     l$Precip[, "Up1"]
   )
 })
+
+
+test_that("the model time step is derived for a network with no rainfall-runoff node #216", {
+  DatesR <- seq(
+    as.POSIXct("2020-01-01", tz = "UTC"),
+    by = "day",
+    length.out = 6
+  )
+  nodes <- data.frame(
+    id = c("INJ", "Dam", "Dam"),
+    down = c("Dam", NA, NA),
+    length = c(0, NA, NA),
+    area = rep(NA_real_, 3),
+    model = c(NA, "RunModel_Reservoir", "Diversion"),
+    stringsAsFactors = FALSE
+  )
+  griwrm <- CreateGRiwrm(nodes)
+  getIM <- function(DatesR) {
+    suppressWarnings(
+      CreateInputsModel(
+        griwrm,
+        DatesR = DatesR,
+        Qinf = data.frame(INJ = rep(1e6, 6), Dam = rep(-1e6, 6)),
+        Qrelease = data.frame(Dam = rep(0, 6))
+      )
+    )
+  }
+  InputsModel <- getIM(DatesR)
+  expect_equal(attr(InputsModel, "TimeStep"), 60 * 60 * 24)
+  # and the same network at an hourly time step
+  DatesRH <- seq(
+    as.POSIXct("2020-01-01", tz = "UTC"),
+    by = "hour",
+    length.out = 6
+  )
+  expect_equal(attr(getIM(DatesRH), "TimeStep"), 60 * 60)
+  # the network is runnable and the flow unit conversion uses that time step
+  RunOptions <- suppressWarnings(
+    CreateRunOptions(InputsModel, IndPeriod_Run = 1:6)
+  )
+  OutputsModel <- suppressWarnings(suppressMessages(
+    RunModel(
+      InputsModel,
+      RunOptions = RunOptions,
+      Param = list(Dam = c(1e6, 1))
+    )
+  ))
+  expect_equal(attr(OutputsModel, "TimeStep"), 60 * 60 * 24)
+  Qm3s <- attr(OutputsModel, "Qm3s")
+  expect_equal(nrow(Qm3s), 6)
+  expect_equal(Qm3s$Dam, OutputsModel$Dam$Qsim_m3 / (60 * 60 * 24))
+})
+
+
+test_that("getModelTimeStep derives the time step from DatesR when no model carries one #216", {
+  makeNode <- function(DatesR) {
+    node <- list(DatesR = DatesR)
+    class(node) <- c("InputsModel")
+    return(node)
+  }
+  DatesR <- seq(
+    as.POSIXct("2020-01-01", tz = "UTC"),
+    by = "day",
+    length.out = 6
+  )
+  expect_equal(getModelTimeStep(list(A = makeNode(DatesR))), 60 * 60 * 24)
+  # DatesR is stored as POSIXlt by **airGR**
+  expect_equal(
+    getModelTimeStep(list(A = makeNode(as.POSIXlt(DatesR)))),
+    60 * 60 * 24
+  )
+  DatesRIrregular <- as.POSIXct(
+    c("2020-01-01", "2020-01-02", "2020-01-04"),
+    tz = "UTC"
+  )
+  expect_error(
+    getModelTimeStep(list(A = makeNode(DatesRIrregular))),
+    regexp = "regularly spaced"
+  )
+  DatesR10min <- seq(
+    as.POSIXct("2020-01-01", tz = "UTC"),
+    by = "10 min",
+    length.out = 6
+  )
+  expect_error(
+    getModelTimeStep(list(A = makeNode(DatesR10min))),
+    regexp = "only hourly"
+  )
+})
