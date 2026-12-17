@@ -463,9 +463,16 @@ CreateOneGRiwrmInputsModel <- function(
 }
 
 
-#' Check of time steps of the model for all nodes and return of the time step in seconds
+#' Check of time steps of the model for all nodes and return the time step in seconds
 #'
 #' Function that is called inside [CreateInputsModel.GRiwrm] for defining the time step of the complete model
+#'
+#' The time step of a node is taken from the `hourly` or `daily` class that
+#' **airGR** gives to its `InputsModel`. This is available for the models with
+#' a rainfall-runoff model and for the reservoir nodes (whose `InputsModel` is
+#' created with `RunModel_Lag`, see [CreateOneGRiwrmInputsModel]). When no node
+#' carries such a class, the time step is derived from the dates of the model
+#' inputs (see [getDatesTimeStep]) (#216).
 #'
 #' @param InputsModel \[object of class `GRiwrmInputsModel`\]
 #'
@@ -473,22 +480,56 @@ CreateOneGRiwrmInputsModel <- function(
 #' @noRd
 getModelTimeStep <- function(InputsModel) {
   TS <- sapply(InputsModel, function(x) {
-    if (inherits(x, "GR")) {
-      if (inherits(x, "hourly")) {
-        return(60 * 60)
-      } else if (inherits(x, "daily")) {
-        return(60 * 60 * 24)
-      } else {
-        stop("All models should be at hourly or daily time step")
-      }
+    if (inherits(x, "hourly")) {
+      return(60 * 60)
+    } else if (inherits(x, "daily")) {
+      return(60 * 60 * 24)
     }
-    return(NA)
+    return(NA_real_)
   })
+  if (all(is.na(TS))) {
+    # No model of the network carries an **airGR** time step class:
+    # the time step is derived from the dates of the model inputs (#216)
+    TS <- sapply(InputsModel, function(x) getDatesTimeStep(x$DatesR))
+  }
   TS <- TS[!is.na(TS)]
   if (length(unique(TS)) != 1) {
     stop("Time steps of the model of all nodes should be identical")
   }
   return(unique(TS))
+}
+
+
+#' Return the time step in seconds derived from the dates of a model input
+#'
+#' Used by [getModelTimeStep] when the model of a node does not carry an
+#' **airGR** `hourly` or `daily` class. Only the time steps supported by
+#' **airGR** models are accepted: hourly and daily.
+#'
+#' @param DatesR \[object of class `POSIXct` or `POSIXlt`\] the `DatesR` element
+#'        of an **airGR** `InputsModel` (see [airGR::CreateInputsModel])
+#'
+#' @return [numeric] time step in seconds
+#' @noRd
+getDatesTimeStep <- function(DatesR) {
+  if (is.null(DatesR) || length(DatesR) < 2) {
+    stop(
+      "The time step of the model cannot be derived: at least two dates are required in DatesR"
+    )
+  }
+  TS <- unique(diff(as.numeric(as.POSIXct(DatesR))))
+  if (length(TS) != 1) {
+    stop("The dates of the model inputs should be regularly spaced")
+  }
+  if (!(TS %in% c(60 * 60, 60 * 60 * 24))) {
+    stop(sprintf(
+      "The time step of the model (%g seconds) is not supported: only hourly (%d seconds) and daily (%d seconds) time steps are",
+      TS,
+      60 * 60,
+      60 * 60 * 24
+    ))
+  }
+  return(TS)
 }
 
 #' Select the node input for input arguments of [airGR::CreateInputsModel]
