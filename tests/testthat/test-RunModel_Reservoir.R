@@ -10,14 +10,16 @@ test_that("Checks on GRiwrm object with Runmodel_Reservoir", {
   expect_error(CreateGRiwrm(db), regexp = "upstream node")
 })
 
-skip_on_cran()
-
+# the pre-existing slow blocks of this file (#146, #147 and the calibration ones) keep their
+# own skip_on_cran(): the reservoir contracts of #217 and #222 have to run in a check as CRAN
 e <- setupRunModel(runInputsModel = FALSE)
 for (x in ls(e)) {
   assign(x, get(x, e))
 }
 
 test_that("Calibration with Runmodel_Reservoir works!", {
+  skip_on_cran()
+
   g <- CreateGRiwrm(n_rsrvr)
 
   e <- setupRunModel(griwrm = g, runRunModel = FALSE, Qinf = Qinf_rsrvr)
@@ -93,11 +95,15 @@ expect_dam <- function(nodes, Qinf) {
 }
 
 test_that("Calibration with ungauged node and reservoir in the middle works", {
+  skip_on_cran()
+
   n_rsrvr$model[n_rsrvr$id == "54095"] <- "Ungauged"
   expect_dam(n_rsrvr, Qinf_rsrvr)
 })
 
 test_that("Calibration with ungauged node and reservoir filled by a diversion works", {
+  skip_on_cran()
+
   Qinf <- cbind(Qinf_rsrvr, rep(0, nrow(Qinf_rsrvr)))
   colnames(Qinf) <- c("Dam", "54095")
   expect_dam(n_derived_rsrvr, Qinf)
@@ -234,6 +240,8 @@ test_that("Reservoir with downstream ungauged node works", {
 })
 
 test_that("Flow release is not impacted by reservoir volume during calibration", {
+  skip_on_cran()
+
   Param <- ParamMichel[n_rsrvr$id[-length(n_rsrvr$id)]]
   Param$Dam <- c(1, 1)
   e <- setupRunModel(
@@ -322,6 +330,8 @@ test_that("Qrelease = NA is equivalent to transparent reservoir", {
 })
 
 test_that("plot.OutputsModelReservoir should handle parameter 'which'", {
+  skip_on_cran()
+
   Qrelease <- data.frame(Dam = rep(3508465, length(DatesR)))
   OM <- get_OM(nodes = n_rsrvr, Qrelease = Qrelease)
   expect_no_error(plot(OM, which = "Regime"))
