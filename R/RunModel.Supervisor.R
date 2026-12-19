@@ -188,8 +188,15 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
           )
         )
       }
-      if (x$InputsModel[[id]]$hasDiversion) {
-        # Compute diverted and simulated flows on Diversion nodes
+      if (
+        x$InputsModel[[id]]$hasDiversion &&
+          !x$InputsModel[[id]]$isReservoir
+      ) {
+        # Compute diverted and simulated flows on Diversion nodes. The guard on
+        # isReservoir is the one of RunModel.InputsModel: RunModel_Reservoir has
+        # already abstracted the diverted volume from the storage, reapplying the
+        # river rule of RunModel_Diversion to the released flow would discard it
+        # (#220)
         x$OutputsModel[[id]] <-
           RunModel_Diversion(
             x$InputsModel[[id]],
