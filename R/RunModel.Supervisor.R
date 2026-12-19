@@ -268,6 +268,30 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
         1e3
     }
     x$OutputsModel[[id]]$RunOptions$WarmUpQsim_m3 <- OM_WarmUp[[id]]$Qsim_m3
+    # Warm-up items produced by the model of the node: the warm-up pass is run
+    # with IndPeriod_WarmUp set to zero, so the warm-up tranche of the network is
+    # available as the run period of OM_WarmUp. It is restituted here with the
+    # item names used by the plain path (RunModel.GRiwrmInputsModel), i.e.
+    # "WarmUp" followed by the name of the run-period item (#220). The items are
+    # the ones written by the model of the node itself:
+    # - RunModel_Reservoir writes WarmUpVsim and WarmUpQover_m3 (and WarmUpQdiv_m3
+    #   on a node with a Diversion),
+    # - RunModel_Routing writes WarmUpQover_m3 for a routed node, whereas a GR
+    #   node model does not,
+    # - RunModel_Diversion writes WarmUpQdiv_m3 on a node with a Diversion
+    warmUpVars <- character(0)
+    if (x$InputsModel[[id]]$isReservoir) {
+      warmUpVars <- c(warmUpVars, "Vsim", "Qover_m3")
+    } else if (!inherits(x$InputsModel[[id]], "GR")) {
+      warmUpVars <- c(warmUpVars, "Qover_m3")
+    }
+    if (x$InputsModel[[id]]$hasDiversion) {
+      warmUpVars <- c(warmUpVars, "Qdiv_m3")
+    }
+    for (warmUpVar in intersect(warmUpVars, names(OM_WarmUp[[id]]))) {
+      x$OutputsModel[[id]]$RunOptions[[paste0("WarmUp", warmUpVar)]] <-
+        OM_WarmUp[[id]][[warmUpVar]]
+    }
     x$OutputsModel[[id]]$RunOptions$Param <- Param[[id]]
   }
 
