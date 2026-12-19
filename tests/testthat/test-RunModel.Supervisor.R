@@ -1,4 +1,9 @@
-skip_on_cran()
+# No skip_on_cran() at the top of the file: the whole contract of #220 has to
+# run in a check as CRAN. Measured on this repository (20 cores, daily 10-15
+# step networks for the blocks of the lot, Severn for the pre-existing ones),
+# the file costs 8.5 s and its slowest test_that 2.2 s, which keeps the whole
+# suite around one minute in CRAN mode; the pre-existing blocks are therefore
+# left unskipped as well.
 
 # data set up
 e <- setupRunModel()
