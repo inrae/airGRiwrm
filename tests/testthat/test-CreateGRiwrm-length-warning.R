@@ -41,14 +41,8 @@ test_that("no warning when the downstream node is not a reservoir #223", {
 
 test_that("no warning for a modeled node upstream of a reservoir #223", {
   # The length of a modeled node is used: routing with the reservoir celerity
-  nodes <- data.frame(
-    id = c("Src", "Dam", "Gauged"),
-    down = c("Dam", "Gauged", NA),
-    length = c(30, 0, NA),
-    area = c(100, NA_real_, 150),
-    model = c("RunModel_GR4J", "RunModel_Reservoir", "RunModel_GR4J"),
-    stringsAsFactors = FALSE
-  )
+  nodes <- nodesInjToReservoir(injLength = 30)
+  nodes[nodes$id == "Inj", c("area", "model")] <- list(100, "RunModel_GR4J")
   expect_warning(CreateGRiwrm(nodes), regexp = NA)
 })
 
@@ -87,11 +81,11 @@ test_that("an undefined length into a reservoir is still an error #223", {
 
 #' Time series of the response to `pulse` in m3: the deviation of the volume
 #' stored in the reservoir, or the contribution of the injection to the flow
-#' simulated at the GR4J node (the response of the same network with a null
-#' injection is subtracted, the GR4J model having a non-zero base flow). The
-#' injection is declared at a hydraulic distance of `len` km (unit of the
-#' `length` column); the reservoir has Vmax = 1e9 and Qrelease = 0, so that the
-#' stored volume starts at Vmax/2 = 5e8 and keeps everything it receives.
+#' simulated at the GR4J node (the response with a null injection is subtracted,
+#' the GR4J model having a non-zero base flow). The injection is declared at a
+#' hydraulic distance of `len` km (unit of the `length` column); the reservoir
+#' has Vmax = 1e9 and Qrelease = 0, so that it starts at Vmax/2 and keeps
+#' everything it receives.
 responseToInjection <- function(which, len, pulse) {
   nTS <- length(pulse)
   datesR <- seq(

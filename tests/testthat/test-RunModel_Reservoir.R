@@ -333,11 +333,7 @@ test_that("plot.OutputsModelReservoir should handle parameter 'which'", {
 ## upstream node (#220, #222) and warm-up tranche of the unoperable direct
 ## abstraction (#222 extension agreed on 2026-12-19).
 ## Deterministic networks ported from .scratch/vnf-repro/contracts.R (cases A-F)
-## and .scratch/vnf-repro/qover-matrix.R. No rainfall-runoff node is connected to
-## the reservoir, except the DUMMY one which is disconnected and only there so
-## that the time step of the simulation is known (a DirectInjection node has no
-## model of its own). The Diversion row shares the id of the reservoir node and
-## has `down = NA` so that the diverted volume leaves the network.
+## and .scratch/vnf-repro/qover-matrix.R.
 ## `OutputsModel$Qover_m3` covers the run period only; the warm-up part of the
 ## same time series must be reported by `OutputsModel$RunOptions$WarmUpQover_m3`,
 ## written by the reservoir itself and never left as the value inherited from
@@ -356,13 +352,10 @@ DATES_U1 <- seq(
   length.out = NTS_QOVR
 )
 
-#' Build and run the deterministic reservoir network of the lot: the disconnected
-#' GR4J `DUMMY` node (it gives the model a time step), the reservoir `Dam`
-#' (Vmax = VMAX_U1, so V0 = Vmax/2 with default initial states), the unmodeled
-#' direct injection `Inj`, and, on demand, the modeled upstream GR4J `UP` (itself
-#' over-abstracted by the unmodeled `WDRUP` withdrawal), the unmodeled direct
-#' withdrawal `WDR` into the reservoir, and a Diversion row on `Dam` (added as
-#' soon as a diversion `demand` is given).
+#' Build and run the deterministic reservoir network of the lot, whose rows are
+#' listed in the body: the reservoir `Dam` has Vmax = VMAX_U1, so V0 = Vmax/2
+#' with default initial states, and the Diversion row is added as soon as a
+#' diversion `demand` is given.
 #' @param inj [numeric] value of the `Inj` row (m3 per time step), a negative
 #'        value is a direct withdrawal
 #' @param demand [numeric] volume requested by the Diversion row (m3 per time
@@ -392,79 +385,47 @@ getOmdamU1 <- function(
   warmUp = 0L,
   nullWarmUp = FALSE
 ) {
+  # the rows of the network, kept on demand: `DUMMY` is the disconnected GR4J
+  # node that gives the model a time step, `Dam` the reservoir fed by the
+  # unmodeled direct injection `Inj` (a negative value is a withdrawal), `UP` the
+  # modeled upstream node over-abstracted by the unmodeled `WDRUP`, `WDR` the
+  # unmodeled direct withdrawal into the reservoir, and the second `Dam` row the
+  # Diversion row of the node (a negative value in `Qinf` is a request for
+  # abstraction)
   nodes <- data.frame(
-    id = c("DUMMY", "Dam", "Inj"),
-    down = c(NA_character_, NA_character_, "Dam"),
-    length = c(NA_real_, NA_real_, 0),
-    area = c(100, NA_real_, NA_real_),
-    model = c("RunModel_GR4J", "RunModel_Reservoir", NA_character_),
+    id = c("DUMMY", "Dam", "Inj", "UP", "WDRUP", "WDR", "Dam"),
+    down = c(NA, NA, "Dam", "Dam", "UP", "Dam", NA),
+    length = c(NA, NA, 0, 1, 0, 0, NA),
+    area = c(100, NA, NA, 100, NA, NA, NA),
+    model = c(
+      "RunModel_GR4J",
+      "RunModel_Reservoir",
+      NA,
+      "RunModel_GR4J",
+      NA,
+      NA,
+      "Diversion"
+    ),
+    keep = c(TRUE, TRUE, TRUE, withUP, upDrafted, wdr != 0, !is.null(demand)),
     stringsAsFactors = FALSE
   )
-  meteoIds <- "DUMMY"
-  Param <- list(Dam = c(VMAX_U1, 1), DUMMY = c(100, 2, 500, 0.5))
-  Qinf <- data.frame(Inj = rep(inj, nTS))
-  if (withUP) {
-    nodes <- rbind(
-      nodes,
-      data.frame(
-        id = "UP",
-        down = "Dam",
-        length = 1,
-        area = 100,
-        model = "RunModel_GR4J",
-        stringsAsFactors = FALSE
-      )
-    )
-    meteoIds <- c(meteoIds, "UP")
-    Param$UP <- c(100, 2, 500, 0.5)
-  }
-  if (upDrafted) {
-    # a direct withdrawal upstream of the modeled node UP makes it over-abstract
-    nodes <- rbind(
-      nodes,
-      data.frame(
-        id = "WDRUP",
-        down = "UP",
-        length = 0,
-        area = NA_real_,
-        model = NA_character_,
-        stringsAsFactors = FALSE
-      )
-    )
-    Qinf$WDRUP <- rep(-1e8, nTS)
-    # a modeled node with an unmodeled upstream node is run with the
-    # propagation of upstream basins and takes an additional parameter
-    Param$UP <- c(100, 2, 500, 0.5, 1)
-  }
-  if (wdr != 0) {
-    nodes <- rbind(
-      nodes,
-      data.frame(
-        id = "WDR",
-        down = "Dam",
-        length = 0,
-        area = NA_real_,
-        model = NA_character_,
-        stringsAsFactors = FALSE
-      )
-    )
-    Qinf$WDR <- rep(wdr, nTS)
-  }
-  if (!is.null(demand)) {
-    # a negative Qinf value on a Diversion node is a request for abstraction
-    nodes <- rbind(
-      nodes,
-      data.frame(
-        id = "Dam",
-        down = NA_character_,
-        length = NA_real_,
-        area = NA_real_,
-        model = "Diversion",
-        stringsAsFactors = FALSE
-      )
-    )
-    Qinf$Dam <- rep(-demand, nTS)
-  }
+  nodes <- nodes[nodes$keep, setdiff(names(nodes), "keep")]
+  meteoIds <- c("DUMMY", if (withUP) "UP")
+  Qinf <- c(
+    list(Inj = inj),
+    if (upDrafted) list(WDRUP = -1e8),
+    if (wdr != 0) list(WDR = wdr),
+    if (!is.null(demand)) list(Dam = -demand)
+  )
+  Qinf <- as.data.frame(lapply(Qinf, function(v) rep(v, nTS)))
+  # a modeled node with an unmodeled upstream node is run with the propagation of
+  # the upstream basins and takes an additional parameter
+  Param <- c(
+    list(Dam = c(VMAX_U1, 1), DUMMY = c(100, 2, 500, 0.5)),
+    if (withUP) {
+      list(UP = if (upDrafted) c(100, 2, 500, 0.5, 1) else c(100, 2, 500, 0.5))
+    }
+  )
   Precip <- PotEvap <- matrix(
     0,
     nTS,

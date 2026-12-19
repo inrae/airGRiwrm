@@ -301,16 +301,13 @@ setupReservoirDiversion <- function(divOutlet = NA, warmUp = 0L, nTS = 10L) {
 # #220: a network with no node producing a Qsim item: two reservoirs in series
 # fed by an unmodeled direct injection, the upstream one carrying a Diversion
 # row. No GR4J node is left as a fallback: the time step of the model is derived
-# from the dates of the inputs (#216).
-# Analytic expectations (daily time step, Vmax = 1e6 and V0 = Vmax/2 for RES1,
-# inflow +400000, demand 100000 abstracted by the Diversion row of RES1, targeted
-# release 200000):
-#   RES1 Qdiv_m3   = 100000 at every time step
-#   RES1 Vsim      = 600000, 700000, 800000, 900000, 1000000, 1000000
-#   RES1 Qsim_m3   = 200000 at the first five time steps, 300000 at the sixth
-#                    (the release is increased by the overflow above Vmax)
-#   RES2 Qinflows_m3 = Qsim_m3 of RES1 (length 0 routing), Vmax = 1e7 with
-#                    Qrelease = 0 gives Vsim = 5000000 + cumsum(Qinflows_m3)
+# from the dates of the inputs (#216). Analytic expectations (daily time step,
+# Vmax = 1e6 and V0 = Vmax/2 for RES1, inflow +400000, demand 100000 abstracted
+# by the Diversion row of RES1, targeted release 200000): RES1 diverts 100000 at
+# each step and stores 600000 to 1000000, it releases 200000 at the first five
+# steps and 300000 at the sixth (the release takes the overflow above Vmax);
+# RES2 gets that release as its routed inflows (length 0 routing) and stores
+# 5000000 + cumsum(Qinflows_m3) with Vmax = 1e7 and Qrelease = 0.
 setupReservoirOnly <- function(nTS = 6L) {
   nodesR <- data.frame(
     id = c("Inj", "RES1", "RES1", "RES2"),
@@ -465,21 +462,17 @@ comparePaths <- function(
   items <- match.arg(items)
   expect_equal(names(omSup), names(omPlain))
   for (id in names(omPlain)) {
-    # every item of the plain path is restituted. The supervision additionally
-    # derives a `Qsim` flow from the archived series for a routed node whose own
-    # model does not write that item, i.e. a reservoir fed by a modeled upstream
-    # node: a pre-existing difference out of the scope of #220, hence the
-    # allowance for such a node
-    expect_equal(
-      setdiff(names(omPlain[[id]]), names(omSup[[id]])),
-      character(0),
-      info = id
-    )
-    extraItems <- setdiff(names(omSup[[id]]), names(omPlain[[id]]))
+    # every item of the plain path is restituted, and nothing else but a `Qsim`
+    # flow for a routed node whose own model does not write it (a reservoir fed
+    # by a modeled upstream node): a pre-existing difference out of the scope of
+    # #220, hence the allowance for such a node
+    plainNames <- names(omPlain[[id]])
+    supNames <- names(omSup[[id]])
+    expect_equal(setdiff(plainNames, supNames), character(0), info = id)
     if (inherits(e$InputsModel[[id]], "GR")) {
-      expect_equal(extraItems, character(0), info = id)
+      expect_equal(setdiff(supNames, plainNames), character(0), info = id)
     } else {
-      expect_true(all(extraItems %in% "Qsim"), info = id)
+      expect_true(all(setdiff(supNames, plainNames) %in% "Qsim"), info = id)
     }
     if (items == "run") {
       shared <- setdiff(names(omPlain[[id]]), "RunOptions")
