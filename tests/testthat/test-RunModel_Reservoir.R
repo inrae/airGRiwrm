@@ -162,7 +162,7 @@ test_that("Withdrawal on a reservoir works #147", {
   )
   expect_equal(which(OM$Dam$Qsim_m3 < 1E6), which(OM$Dam$Vsim == 0))
   expect_true(all(which(OM$Dam$Qover_m3 > 0) %in% which(OM$Dam$Qsim_m3 < 1E6)))
-  # the upstream node is not modelled anymore: it feeds the storage as a direct
+  # the upstream node is not modeled anymore: it feeds the storage as a direct
   # injection, so the routed inflows reported by Qinflows_m3 are zero (#220)
   expect_equal(OM$Dam$Qinflows_m3, rep(0, length(OM$Dam$Qsim_m3)))
 })
@@ -345,7 +345,7 @@ DATES_U1 <- seq(
 )
 NTS_U1 <- length(DATES_U1)
 
-#' Reservoir network with an optional unmodelled DirectInjection node `INJ`
+#' Reservoir network with an optional unmodeled DirectInjection node `INJ`
 #' and an optional Diversion on the reservoir node
 getNodesDamU1 <- function(withDiversion = TRUE, withINJ = TRUE) {
   nodes <- data.frame(
@@ -489,7 +489,7 @@ test_that("Qmin is not used by the diversion rule of a reservoir #217", {
 })
 
 test_that("A direct withdrawal empties the storage before the diversion #217", {
-  # unmodelled direct withdrawal of 2e6 m3/step and diversion demand of 1e6
+  # unmodeled direct withdrawal of 2e6 m3/step and diversion demand of 1e6
   # m3/step: the diversion gets only what the direct withdrawal leaves, i.e.
   # nothing, and Qover_m3 reports the unoperable direct withdrawal
   OM <- getOmdamU1(
@@ -529,7 +529,7 @@ test_that("The diversion cap applies in forceReservoirObs mode too #217", {
 })
 
 test_that("An unmet diversion demand is not reported by Qover_m3 #222", {
-  # Qover_m3 at a reservoir node notifies the volumes of the unmodelled direct
+  # Qover_m3 at a reservoir node notifies the volumes of the unmodeled direct
   # abstractions that cannot be operated (see the Details section of
   # ?RunModel_Reservoir), not the unmet demand of the Diversion
   OM <- getOmdamU1(
@@ -542,7 +542,7 @@ test_that("An unmet diversion demand is not reported by Qover_m3 #222", {
   expect_equal(sum(OM$Dam$Qover_m3), 0)
 })
 
-#' Reservoir fed by a modelled upstream node (GR4J `UP`) and/or by an unmodelled
+#' Reservoir fed by a modeled upstream node (GR4J `UP`) and/or by an unmodeled
 #' direct withdrawal (`WDR`): the four configurations of
 #' .scratch/vnf-repro/qover-matrix.R (10 daily steps, Vmax = 1e6 m3,
 #' Qrelease = 0, zero meteor forcing)
@@ -579,7 +579,7 @@ getOMqoverU1 <- function(withUP = FALSE, withWDR = FALSE, upDrafted = FALSE) {
     Param$UP <- c(100, 2, 500, 0.5)
   }
   if (upDrafted) {
-    # a direct withdrawal upstream of the modelled node UP makes it over-abstract
+    # a direct withdrawal upstream of the modeled node UP makes it over-abstract
     nodes <- rbind(
       nodes,
       data.frame(
@@ -591,7 +591,7 @@ getOMqoverU1 <- function(withUP = FALSE, withWDR = FALSE, upDrafted = FALSE) {
       )
     )
     Qinf <- data.frame(WDRUP = rep(-1e8, nTS))
-    # a modelled node with an unmodelled upstream node is run with the
+    # a modeled node with an unmodeled upstream node is run with the
     # propagation of upstream basins and takes an additional parameter
     Param$UP <- c(100, 2, 500, 0.5, 1)
   }
@@ -640,12 +640,12 @@ getOMqoverU1 <- function(withUP = FALSE, withWDR = FALSE, upDrafted = FALSE) {
 }
 
 test_that("Qover_m3 is always returned by a reservoir node #222", {
-  # modelled upstream, no direct abstraction at the reservoir: the item is
+  # modeled upstream, no direct abstraction at the reservoir: the item is
   # present and there is no unoperable abstraction
   OM_up <- getOMqoverU1(withUP = TRUE)
   expect_false(is.null(OM_up$Dam$Qover_m3))
   expect_equal(sum(OM_up$Dam$Qover_m3), 0)
-  # unmodelled direct withdrawal only: V0 = 5e5 m3 and -4e5 m3 per step,
+  # unmodeled direct withdrawal only: V0 = 5e5 m3 and -4e5 m3 per step,
   # Qrelease = 0 => deficit of 3e5 m3 at step 2 then 4e5 m3 at steps 3 to 10
   OM_wdr <- getOMqoverU1(withWDR = TRUE)
   expect_false(is.null(OM_wdr$Dam$Qover_m3))
@@ -653,7 +653,7 @@ test_that("Qover_m3 is always returned by a reservoir node #222", {
     OM_wdr$Dam$Qover_m3,
     c(0, 3e5, rep(4e5, 8))
   )
-  # modelled upstream and direct withdrawal: the routed inflows reduce the
+  # modeled upstream and direct withdrawal: the routed inflows reduce the
   # deficit, value measured by .scratch/vnf-repro/qover-matrix.R
   OM_both <- getOMqoverU1(withUP = TRUE, withWDR = TRUE)
   expect_false(is.null(OM_both$Dam$Qover_m3))
@@ -662,7 +662,7 @@ test_that("Qover_m3 is always returned by a reservoir node #222", {
 
 test_that("Qover_m3 of a reservoir node is its own deficit, not the inherited
            one from the routing #222", {
-  # the modelled upstream node over-abstracts by its own direct withdrawal: its
+  # the modeled upstream node over-abstracts by its own direct withdrawal: its
   # over-abstraction must not be reported at the reservoir node, which has no
   # unoperable abstraction itself
   OM <- getOMqoverU1(withUP = TRUE, upDrafted = TRUE)
@@ -671,12 +671,12 @@ test_that("Qover_m3 of a reservoir node is its own deficit, not the inherited
   expect_equal(sum(OM$Dam$Qover_m3), 0)
 })
 
-test_that("Qinflows_m3 is returned by RunModel_Reservoir without modelled
+test_that("Qinflows_m3 is returned by RunModel_Reservoir without modeled
            upstream #220", {
-  # only an unmodelled DirectInjection node feeds the reservoir: the item must
+  # only an unmodeled DirectInjection node feeds the reservoir: the item must
   # still be present (and of the length of the simulation) because it is
   # archived for every reservoir node by RunModel.Supervisor. It holds the
-  # inflows coming from a modelled upstream only, so it is zero here (the
+  # inflows coming from a modeled upstream only, so it is zero here (the
   # injection into the storage is not a routed inflow)
   OM <- getOmdamU1(
     nodes = getNodesDamU1(withDiversion = FALSE),
@@ -706,12 +706,12 @@ DATES_WU <- seq(
   length.out = NTS_WU
 )
 
-#' Reservoir `Dam` fed by the unmodelled DirectInjection node `INJ` (a positive
+#' Reservoir `Dam` fed by the unmodeled DirectInjection node `INJ` (a positive
 #' value injects water, a negative one is a direct withdrawal) and, optionally,
-#' by the modelled upstream node `UP`, itself over-abstracted by the unmodelled
+#' by the modeled upstream node `UP`, itself over-abstracted by the unmodeled
 #' `WDRUP` withdrawal. The first `NWU_WU` steps are the warm-up period, the
 #' remaining ones are the run period. No Diversion: the notified deficit is the
-#' one of the unmodelled direct abstraction only.
+#' one of the unmodeled direct abstraction only.
 getOMwarmUpU6 <- function(
   withUP = FALSE,
   inj = 0,
@@ -748,7 +748,7 @@ getOMwarmUpU6 <- function(
       )
     )
     meteoIds <- c(meteoIds, "UP")
-    # a modelled node with an unmodelled upstream node is run with the
+    # a modeled node with an unmodeled upstream node is run with the
     # propagation of upstream basins and takes an additional parameter
     Param$UP <- c(100, 2, 500, 0.5, 1)
     Qinf$WDRUP <- rep(-1e8, NTS_WU)
@@ -789,7 +789,7 @@ getOMwarmUpU6 <- function(
 
 test_that("WarmUpQover_m3 reports the warm-up deficit of a reservoir #222", {
   # Vmax = 1e6 m3 => V0 = 5e5 m3 at the beginning of the warm-up period and
-  # direct withdrawal of -4e5 m3 per time step (no modelled upstream inflow)
+  # direct withdrawal of -4e5 m3 per time step (no modeled upstream inflow)
   # warm-up step 1: 5e5 - 4e5 = 1e5 stored, no unoperable volume
   # warm-up step 2: 1e5 - 4e5 = -3e5 => deficit of 3e5, storage emptied
   # warm-up step 3 onwards: the whole 4e5 m3 request is unoperable
@@ -808,7 +808,7 @@ test_that("WarmUpQover_m3 reports the warm-up deficit of a reservoir #222", {
 
 test_that("WarmUpQover_m3 is zero-filled by a reservoir without direct
            withdrawal #222", {
-  # no unmodelled direct withdrawal: both tranches are columns of zeros produced
+  # no unmodeled direct withdrawal: both tranches are columns of zeros produced
   # by the reservoir model itself (not by the routing of the inflows)
   OM <- getOMwarmUpU6(inj = 5e4)
   expect_false(is.null(OM$Dam$RunOptions$WarmUpQover_m3))
@@ -823,7 +823,7 @@ test_that("WarmUpQover_m3 is zero-filled by a reservoir without direct
 
 test_that("WarmUpQover_m3 of a reservoir is not the inherited routing value
            #222", {
-  # the modelled upstream node `UP` over-abstracts by its own unmodelled direct
+  # the modeled upstream node `UP` over-abstracts by its own unmodeled direct
   # withdrawal: the routing of the inflows into the reservoir notifies huge
   # over-abstractions during the warm-up period (9.1e7 and 1.1e6 m3 measured
   # before the fix) while the reservoir itself has no unoperable abstraction

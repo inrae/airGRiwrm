@@ -50,7 +50,7 @@
 #'  * `down` ([character]): identifier of the node downstream of the current
 #'  node ([NA] for the most downstream node)
 #'  * `length` ([numeric]): hydraulic distance to the downstream node in km
-#'  ([NA] for the most downstream node). For an unmodelled node (`model = NA`)
+#'  ([NA] for the most downstream node). For an unmodeled node (`model = NA`)
 #'  whose downstream node is a reservoir, the declared length is only used for
 #'  the consistency of the network: its flows are added directly to the reservoir
 #'  storage without any routing and [RunModel_Reservoir] ignores it, which is
@@ -242,7 +242,7 @@ checkNetworkConsistency <- function(db) {
       )
     }
   })
-  id_reservoirs <- db3$id[db3$model == "RunModel_Reservoir"]
+  id_reservoirs <- getReservoirIds(db)
   sapply(id_reservoirs, function(id) {
     if (length(db$id[!is.na(db$down) & db$down == id]) == 0) {
       stop(
@@ -252,9 +252,12 @@ checkNetworkConsistency <- function(db) {
       )
     }
   })
+  apply(db, 1, checkNode, simplify = FALSE)
   # A direct injection node (model = NA) whose downstream node is a reservoir
   # brings its flows directly into the reservoir storage: no routing is done, so
-  # the declared `length` is ignored by RunModel_Reservoir (#223)
+  # the declared `length` is ignored by RunModel_Reservoir (#223). This warning
+  # is emitted after the checks of the nodes so that an inconsistent network is
+  # first reported by the error of the offending node
   lapply(which(is.na(db$model) & !is.na(db$down)), function(i) {
     node <- db[i, ]
     if (
@@ -272,7 +275,6 @@ checkNetworkConsistency <- function(db) {
       )
     }
   })
-  apply(db, 1, checkNode, simplify = FALSE)
 }
 
 checkNode <- function(node) {

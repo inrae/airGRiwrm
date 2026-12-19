@@ -32,7 +32,7 @@ network and with the following columns:
 \item \code{down} (\link{character}): identifier of the node downstream of the current
 node (\link{NA} for the most downstream node)
 \item \code{length} (\link{numeric}): hydraulic distance to the downstream node in km
-(\link{NA} for the most downstream node). For an unmodelled node (\code{model = NA})
+(\link{NA} for the most downstream node). For an unmodeled node (\code{model = NA})
 whose downstream node is a reservoir, the declared length is only used for
 the consistency of the network: its flows are added directly to the reservoir
 storage without any routing and \link{RunModel_Reservoir} ignores it, which is

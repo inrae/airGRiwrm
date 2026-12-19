@@ -112,7 +112,7 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
 
   # Items of outputVars that are actually produced by the model of each node
   # during the step by step simulation (see the storing loop). Not every model
-  # produces every item archived here, e.g. a reservoir node without modelled
+  # produces every item archived here, e.g. a reservoir node without modeled
   # upstream node returns no Qinflows_m3 (#220)
   producedVars <- setNames(
     rep(list(character(0)), length(SD_Ids)),
@@ -122,7 +122,7 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
   # Set Outputs to archive for final restitution
   outputVars <- lapply(SD_Ids, function(id) {
     # QsimDown is archived for every SD node, not only GR ones: the model of a
-    # routed node, including a reservoir with a modelled upstream node, returns
+    # routed node, including a reservoir with a modeled upstream node, returns
     # this item for the whole period in the plain path, whereas the step by step
     # run leaves on it the value of the last time step only (#220)
     ov <- c("Qsim_m3", "Qover_m3", "QsimDown")
@@ -235,6 +235,7 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
           )
       }
       # Storing Qsim_m3 and Qdiv_m3 data.frames
+      stored <- character(0)
       for (outputVar in outputVars[[id]]) {
         outputItem <- x$OutputsModel[[id]][[outputVar]]
         if (is.null(outputItem)) {
@@ -244,10 +245,9 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
           next
         }
         x$storedOutputs[[outputVar]][x$idx.output, id] <- outputItem
-        if (!outputVar %in% producedVars[[id]]) {
-          producedVars[[id]] <- c(producedVars[[id]], outputVar)
-        }
+        stored <- c(stored, outputVar)
       }
+      producedVars[[id]] <- union(producedVars[[id]], stored)
       # Routing Qsim_m3 and Qdiv_m3 to Qupstream of downstream nodes
       updateQupstream.Supervisor(x, id, iTS)
     }

@@ -21,17 +21,17 @@ completed with the items:
 \item \code{Vsim}: representing the water volume time series in m3
 \item \code{Qsim_m3}: flow released by the reservoir in cubic meters by time step
 (see Details)
-\item \code{Qinflows_m3}: inflows routed to the reservoir from its modelled upstream
+\item \code{Qinflows_m3}: inflows routed to the reservoir from its modeled upstream
 nodes in cubic meters by time step. The item is present in all cases: it
-contains only zeros when all the upstream nodes are unmodelled direct injection
+contains only zeros when all the upstream nodes are unmodeled direct injection
 nodes, as their flows are added directly to the reservoir volume (See Details)
 \item \code{Qdiv_m3}: only present in case of Diversion in the node, diverted flow in
 cubic meters per time step. The latter differs from the flows time series provided
 in argument \code{Qinf} of \link{CreateInputsModel.GRiwrm} by the limitation due to the
 volume available in the reservoir
-\item \code{Qover_m3}: volumes of the unmodelled direct withdrawals that cannot be
+\item \code{Qover_m3}: volumes of the unmodeled direct withdrawals that cannot be
 operated because the reservoir is empty (See Details). The item is present in
-all cases: it contains only zeros when the node has no unmodelled direct
+all cases: it contains only zeros when the node has no unmodeled direct
 withdrawal or when they are all satisfied. It does not report the part of a
 Diversion demand that cannot be operated: this one is obtained as
 \code{(-Qinf[, id]) - Qdiv_m3}, \code{id} being the ID of the reservoir node and the
@@ -63,8 +63,8 @@ full (release flow is completed by excess inflows).
 The volume balance of the reservoir is applied on each time step in the
 following order:
 \enumerate{
-\item the flows routed from the modelled upstream nodes and the flows of the
-unmodelled direct injection nodes are added to the volume stored at the
+\item the flows routed from the modeled upstream nodes and the flows of the
+unmodeled direct injection nodes are added to the volume stored at the
 previous time step,
 \item if the resulting volume is negative, the missing volume is reported by
 \code{Qover_m3} and the stored volume is set to zero,
@@ -72,7 +72,9 @@ previous time step,
 the volume available in the reservoir,
 \item the flow targeted by \code{Qrelease} is released, limited by the volume
 available in the reservoir except in the forced mode described above,
-\item the volume exceeding \code{Vmax} is added to the released flow.
+\item the volume exceeding \code{Vmax} is added to the released flow, except in the
+forced mode described above (\code{forceReservoirObs = TRUE}), where no
+correction of the overflow is applied.
 }
 
 By default, the initial reservoir volume at the beginning of the warm-up period
@@ -102,7 +104,9 @@ their flows are not reported by the \code{Qinflows_m3} item. The abstraction
 volumes that cannot be operated due to an empty reservoir are notified by the
 item \code{Qover_m3} in the returned \emph{OutputsModel} object, and the same deficit
 calculated on the warm-up period by the \code{WarmUpQover_m3} item of its
-\code{RunOptions} item. The part of a Diversion demand that cannot be operated is
+\code{RunOptions} item. This warm-up deficit is restituted as well by a supervised
+simulation of the network, in the same item (See \link{RunModel.Supervisor}). The
+part of a Diversion demand that cannot be operated is
 not notified: it is obtained as the difference between the demand assigned in
 \code{Qinf} and the \code{Qdiv_m3} item returned for the node.
 }

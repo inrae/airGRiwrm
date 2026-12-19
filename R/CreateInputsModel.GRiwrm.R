@@ -295,8 +295,7 @@ checkQminReservoir <- function(griwrm, Qmin) {
   if (is.null(colnames(Qmin))) {
     return(invisible(NULL))
   }
-  reservoirIds <-
-    griwrm$id[!is.na(griwrm$model) & griwrm$model == "RunModel_Reservoir"]
+  reservoirIds <- getReservoirIds(griwrm)
   warnedIds <- intersect(colnames(Qmin), reservoirIds)
   for (id in warnedIds) {
     if (any(Qmin[, id] != 0, na.rm = TRUE)) {
