@@ -21,7 +21,20 @@
 #' matrix with one column by controlled and/or measured variable `Y` for this
 #' controller and one row by supervision time step (See [CreateSupervisor]).
 #'
-#' @return \emph{GRiwrmOutputsModel} object which is a list of \emph{OutputsModel} objects (See [airGR::RunModel]) for each node of the semi-distributed model
+#' The warm-up period defined in `RunOptions` is not simulated inside the step by
+#' step supervision loop: it is simulated in a pass preceding the loop, without
+#' any supervision. The items of this period that are written by the model of a
+#' node are returned in the `RunOptions` item of its *OutputsModel* with the same
+#' item names and the same values as in the object returned by
+#' [RunModel.GRiwrmInputsModel] (See the Details of [RunModel_Reservoir] and the
+#' return value of [RunModel.InputsModel] for the items written by each model).
+#'
+#' @return \emph{GRiwrmOutputsModel} object which is a list of \emph{OutputsModel} objects (See [airGR::RunModel]) for each node of the semi-distributed model.
+#' The `RunOptions` item of each node *OutputsModel* contains the items of its
+#' warm-up period: `WarmUpQsim_m3` for every node, `WarmUpQsim` for the nodes
+#' with a catchment area, and the items written by the model of the node itself,
+#' `WarmUpVsim` and `WarmUpQover_m3` for a reservoir node, `WarmUpQover_m3` for
+#' another routed node and `WarmUpQdiv_m3` for a node with a Diversion
 #' @export
 #'
 #' @example man-examples/RunModel.Supervisor.R

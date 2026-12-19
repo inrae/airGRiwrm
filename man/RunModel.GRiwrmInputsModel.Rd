@@ -14,8 +14,12 @@
 \item{Param}{\link{list} parameter values. The list item names are the IDs of the sub-basins. Each item is a \link{numeric} \link{vector}}
 
 \item{forceReservoirObs}{boolean indicating if reservoir observed flows
-must be forced during the model run. Default is \code{TRUE} (See details of
-\link{RunModel_Reservoir})}
+must be forced during the model run. Default is \code{FALSE} (\code{TRUE} in
+\link{Calibration}). When \code{TRUE}, the volume conservation of the reservoir nodes is
+not handled whenever the reservoir is empty or overflowing: the flow targeted
+by \code{Qrelease} is released without being limited by the stored volume and the
+volume exceeding \code{Vmax} is not added to the released flow, so that the volume
+balance of the network is not closed (See details of \link{RunModel_Reservoir})}
 
 \item{...}{Further arguments for compatibility with S3 methods}
 }

@@ -4,8 +4,12 @@
 #' @param RunOptions \[object of class \emph{GRiwrmRunOptions}\] see [CreateRunOptions.GRiwrmInputsModel] for details
 #' @param Param [list] parameter values. The list item names are the IDs of the sub-basins. Each item is a [numeric] [vector]
 #' @param forceReservoirObs boolean indicating if reservoir observed flows
-#' must be forced during the model run. Default is `TRUE` (See details of
-#' [RunModel_Reservoir])
+#' must be forced during the model run. Default is `FALSE` (`TRUE` in
+#' [Calibration]). When `TRUE`, the volume conservation of the reservoir nodes is
+#' not handled whenever the reservoir is empty or overflowing: the flow targeted
+#' by `Qrelease` is released without being limited by the stored volume and the
+#' volume exceeding `Vmax` is not added to the released flow, so that the volume
+#' balance of the network is not closed (See details of [RunModel_Reservoir])
 #' @param ... Further arguments for compatibility with S3 methods
 #'
 #' @return An object of class \emph{GRiwrmOutputsModel}.

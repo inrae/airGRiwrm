@@ -32,7 +32,11 @@ network and with the following columns:
 \item \code{down} (\link{character}): identifier of the node downstream of the current
 node (\link{NA} for the most downstream node)
 \item \code{length} (\link{numeric}): hydraulic distance to the downstream node in km
-(\link{NA} for the most downstream node)
+(\link{NA} for the most downstream node). For an unmodelled node (\code{model = NA})
+whose downstream node is a reservoir, the declared length is only used for
+the consistency of the network: its flows are added directly to the reservoir
+storage without any routing and \link{RunModel_Reservoir} ignores it, which is
+reported by a warning
 \item \code{area} (\link{numeric}): total area of the basin starting from the current
 node location (including upstream basin areas) in km2
 \item \code{model} (\link{character}): hydrological model to use (\link{NA} for using observed
@@ -73,7 +77,9 @@ the donor is automatically set to the first gauged node at downstream.
 This set of sub-basins with the same donor downstream then forms an ungauged
 node cluster that will be calibrated at once.
 \item \code{NA} for injecting (or abstracting) a flow time series at the location of the node
-(direct flow injection)
+(direct flow injection). The flow of such a node connected to a reservoir node
+is added directly to the volume stored in the reservoir, without routing
+(See: \link{RunModel_Reservoir})
 \item \code{Diversion} for abstracting a flow time series from an existing node transfer it
 to another node. As a \code{Diversion} is attached to an existing node, this node is
 then described with 2 lines: one for the hydrological model and another one for the

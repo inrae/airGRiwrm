@@ -27,7 +27,9 @@
 #' This set of sub-basins with the same donor downstream then forms an ungauged
 #' node cluster that will be calibrated at once.
 #' - `NA` for injecting (or abstracting) a flow time series at the location of the node
-#' (direct flow injection)
+#' (direct flow injection). The flow of such a node connected to a reservoir node
+#' is added directly to the volume stored in the reservoir, without routing
+#' (See: [RunModel_Reservoir])
 #' - `Diversion` for abstracting a flow time series from an existing node transfer it
 #' to another node. As a `Diversion` is attached to an existing node, this node is
 #' then described with 2 lines: one for the hydrological model and another one for the
@@ -48,7 +50,11 @@
 #'  * `down` ([character]): identifier of the node downstream of the current
 #'  node ([NA] for the most downstream node)
 #'  * `length` ([numeric]): hydraulic distance to the downstream node in km
-#'  ([NA] for the most downstream node)
+#'  ([NA] for the most downstream node). For an unmodelled node (`model = NA`)
+#'  whose downstream node is a reservoir, the declared length is only used for
+#'  the consistency of the network: its flows are added directly to the reservoir
+#'  storage without any routing and [RunModel_Reservoir] ignores it, which is
+#'  reported by a warning
 #'  * `area` ([numeric]): total area of the basin starting from the current
 #'  node location (including upstream basin areas) in km2
 #'  * `model` ([character]): hydrological model to use ([NA] for using observed
