@@ -211,7 +211,7 @@ test_that("RunModel.Supervisor should be able to run without warm-up period", {
 # Analytic expectations (daily step, no warm-up, V0 = Vmax/2):
 #   Vsim    = 1118643/2 + 400000 - 110000 - 290000 = 559321.5 at every step
 #   Qdiv_m3 = 290000 (the demand) and Qsim_m3 = 0 (Qrelease = 0)
-setupReservoirDiversion <- function(divOutlet = NA) {
+setupReservoirDiversion <- function(divOutlet = NA, warmUp = 0L) {
   nTS <- 10L
   datesR <- seq(
     as.POSIXct("2020-01-01", tz = "UTC"),
@@ -263,12 +263,14 @@ setupReservoirDiversion <- function(divOutlet = NA) {
       Qrelease = Qrelease
     )
   )
-  # no warm-up period, as in the MRE of the ticket: the warnings of airGR about
-  # the default states initialisation are not what is under test here
+  # no warm-up period by default, as in the MRE of the ticket: the warnings of
+  # airGR about the default states initialisation are not what is under test
+  # there; `warmUp` adds a warm-up tranche before the run period
   runOptionsR <- suppressWarnings(
     CreateRunOptions(
       inputsR,
-      IndPeriod_Run = seq_len(nTS)
+      IndPeriod_WarmUp = if (warmUp > 0) seq_len(warmUp) else 0L,
+      IndPeriod_Run = if (warmUp > 0) seq.int(warmUp + 1, nTS) else seq_len(nTS)
     )
   )
   paramR <- list(
@@ -287,6 +289,64 @@ setupReservoirDiversion <- function(divOutlet = NA) {
   ))
 }
 
+# #220: a network with no node producing a Qsim item: two reservoirs in series
+# fed by an unmodelled direct injection, the upstream one carrying a Diversion
+# row. No GR4J node is left as a fallback: the time step of the model is derived
+# from the dates of the inputs (#216).
+# Analytic expectations (daily time step, Vmax = 1e6 and V0 = Vmax/2 for RES1,
+# inflow +400000, demand 100000 abstracted by the Diversion row of RES1, targeted
+# release 200000):
+#   RES1 Qdiv_m3   = 100000 at every time step
+#   RES1 Vsim      = 600000, 700000, 800000, 900000, 1000000, 1000000
+#   RES1 Qsim_m3   = 200000 at the first five time steps, 300000 at the sixth
+#                    (the release is increased by the overflow above Vmax)
+#   RES2 Qinflows_m3 = Qsim_m3 of RES1 (length 0 routing), Vmax = 1e7 with
+#                    Qrelease = 0 gives Vsim = 5000000 + cumsum(Qinflows_m3)
+setupReservoirOnly <- function() {
+  nTS <- 6L
+  datesR <- seq(
+    as.POSIXct("2020-01-01", tz = "UTC"),
+    by = "day",
+    length.out = nTS
+  )
+  nodesR <- data.frame(
+    id = c("INJ", "RES1", "RES1", "RES2"),
+    down = c("RES1", NA, "RES2", NA),
+    length = c(0, NA, 0, NA),
+    area = NA_real_,
+    model = c(NA, "Diversion", "RunModel_Reservoir", "RunModel_Reservoir"),
+    stringsAsFactors = FALSE
+  )
+  griwrmR <- CreateGRiwrm(nodesR)
+  inputsR <- suppressWarnings(
+    CreateInputsModel(
+      griwrmR,
+      DatesR = datesR,
+      Qinf = data.frame(
+        INJ = rep(400000, nTS),
+        RES1 = rep(-100000, nTS)
+      ),
+      Qrelease = data.frame(
+        RES1 = rep(200000, nTS),
+        RES2 = rep(0, nTS)
+      )
+    )
+  )
+  runOptionsR <- suppressWarnings(
+    CreateRunOptions(
+      inputsR,
+      IndPeriod_Run = seq_len(nTS)
+    )
+  )
+  return(list(
+    griwrm = griwrmR,
+    InputsModel = inputsR,
+    RunOptions = runOptionsR,
+    Param = list(RES1 = c(1e6, 1), RES2 = c(1e7, 1)),
+    nTS = nTS
+  ))
+}
+
 runQuiet <- function(expr) {
   suppressWarnings(suppressMessages(expr))
 }
@@ -294,6 +354,11 @@ runQuiet <- function(expr) {
 # names of the numeric items of an OutputsModel for which predicate is TRUE
 itemNamesWhere <- function(OM, pred) {
   names(OM)[vapply(OM, pred, logical(1))]
+}
+
+# names of the warm-up items restituted in the RunOptions of an OutputsModel
+warmUpItemNames <- function(OM) {
+  grep("^WarmUp", names(OM$RunOptions), value = TRUE)
 }
 
 test_that("RunModel.Supervisor does not apply the Diversion post-process to a reservoir node", {
@@ -445,6 +510,122 @@ test_that("RunModel.Supervisor archives the outputs of a reservoir that has no m
     function(v) is.numeric(v) && all(is.na(v))
   )
   expect_equal(archivedNA, character(0))
+})
+
+test_that("RunModel.Supervisor restitutes the warm-up items of the model of a node", {
+  # same network as the MRE of the ticket, with a warm-up tranche before the run
+  # period: the supervised path runs the warm-up in a separate pass and used to
+  # drop every warm-up item produced by the model of a node except Qsim_m3 (#220)
+  e <- setupReservoirDiversion(warmUp = 5L)
+  OM_Plain <- runQuiet(
+    RunModel(
+      e$InputsModel,
+      RunOptions = e$RunOptions,
+      Param = e$Param
+    )
+  )
+  sv <- CreateSupervisor(e$InputsModel)
+  OM_Supervisor <- runQuiet(
+    RunModel(
+      sv,
+      RunOptions = e$RunOptions,
+      Param = e$Param
+    )
+  )
+  # analytic expectations of the warm-up tranche, daily time step and V0 = Vmax/2:
+  # the storage is kept at Vmax/2 because the net inflow (400000 - 110000) equals
+  # the abstracted demand, and Qrelease = 0 keeps the whole remaining volume
+  expect_equal(OM_Supervisor[["BPV"]]$RunOptions$WarmUpVsim, rep(559321.5, 5))
+  expect_equal(OM_Supervisor[["BPV"]]$RunOptions$WarmUpQdiv_m3, rep(290000, 5))
+  expect_equal(OM_Supervisor[["BPV"]]$RunOptions$WarmUpQover_m3, rep(0, 5))
+  expect_equal(OM_Supervisor[["BPV"]]$RunOptions$WarmUpQsim_m3, rep(0, 5))
+  # item by item, the warm-up items of the supervised path are the ones of the
+  # plain path: same names, same values, for every node of the network
+  expect_equal(names(OM_Supervisor), names(OM_Plain))
+  for (id in names(OM_Plain)) {
+    expect_equal(
+      sort(names(OM_Supervisor[[id]])),
+      sort(names(OM_Plain[[id]])),
+      info = id
+    )
+    expect_equal(
+      warmUpItemNames(OM_Supervisor[[id]]),
+      warmUpItemNames(OM_Plain[[id]]),
+      info = id
+    )
+    for (warmUpItem in warmUpItemNames(OM_Plain[[id]])) {
+      expect_equal(
+        OM_Supervisor[[id]]$RunOptions[[warmUpItem]],
+        OM_Plain[[id]]$RunOptions[[warmUpItem]],
+        info = paste(id, warmUpItem)
+      )
+    }
+  }
+})
+
+test_that("RunModel.Supervisor runs a network in which no node produces Qsim", {
+  # the configuration that used to fail with "non-numeric matrix extent": the
+  # number of rows of the matrices used to archive the step by step outputs was
+  # taken from the Qsim item of the nodes, an item that no node of this network
+  # produces (#220)
+  e <- setupReservoirOnly()
+  OM_Plain <- runQuiet(
+    RunModel(
+      e$InputsModel,
+      RunOptions = e$RunOptions,
+      Param = e$Param
+    )
+  )
+  sv <- CreateSupervisor(e$InputsModel)
+  OM_Supervisor <- runQuiet(
+    RunModel(
+      sv,
+      RunOptions = e$RunOptions,
+      Param = e$Param
+    )
+  )
+  expect_equal(OM_Supervisor[["RES1"]]$Qdiv_m3, rep(1e5, e$nTS))
+  expect_equal(
+    OM_Supervisor[["RES1"]]$Vsim,
+    c(6e5, 7e5, 8e5, 9e5, 1e6, 1e6)
+  )
+  expect_equal(
+    OM_Supervisor[["RES1"]]$Qsim_m3,
+    c(2e5, 2e5, 2e5, 2e5, 2e5, 3e5)
+  )
+  expect_equal(OM_Supervisor[["RES1"]]$Qover_m3, rep(0, e$nTS))
+  # the downstream reservoir has a modelled upstream, so it returns its inflows
+  expect_equal(
+    OM_Supervisor[["RES2"]]$Qinflows_m3,
+    c(2e5, 2e5, 2e5, 2e5, 2e5, 3e5)
+  )
+  expect_equal(
+    OM_Supervisor[["RES2"]]$Vsim,
+    c(5.2e6, 5.4e6, 5.6e6, 5.8e6, 6e6, 6.3e6)
+  )
+  # no item archived for a reservoir of such a network is restituted as an
+  # all-NA series
+  archivedNA <- itemNamesWhere(
+    OM_Supervisor[["RES1"]],
+    function(v) is.numeric(v) && all(is.na(v))
+  )
+  expect_equal(archivedNA, character(0))
+  # item by item, the supervised outputs are the ones of the plain path
+  expect_equal(names(OM_Supervisor), names(OM_Plain))
+  for (id in names(OM_Plain)) {
+    expect_equal(
+      sort(names(OM_Supervisor[[id]])),
+      sort(names(OM_Plain[[id]])),
+      info = id
+    )
+    for (outputItem in setdiff(names(OM_Plain[[id]]), c("RunOptions"))) {
+      expect_equal(
+        OM_Supervisor[[id]][[outputItem]],
+        OM_Plain[[id]][[outputItem]],
+        info = paste(id, outputItem)
+      )
+    }
+  }
 })
 
 test_that("RunModel.Supervisor should be able to run with Yinit", {

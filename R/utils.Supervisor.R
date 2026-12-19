@@ -128,16 +128,20 @@ doSupervision <- function(supervisor, Yinit = NULL) {
 }
 
 
-initStoredOutputs <- function(x, outputVars) {
+initStoredOutputs <- function(x, outputVars, nRow) {
+  # Qsim is not an item produced by every node model: a network made of
+  # reservoirs and unmodelled direct injections has no node returning Qsim, and
+  # the number of rows of the archived outputs cannot be derived from it (#220).
+  # It is the number of time steps of the run period, given by the caller
   QcontribDown <- do.call(
     cbind,
-    lapply(x$OutputsModel, "[[", "Qsim")
+    lapply(x$OutputsModel, function(OM) OM$Qsim)
   )
   so <- lapply(setNames(nm = unique(unlist(outputVars))), function(ov) {
     s <- sapply(outputVars, function(y) "Qsim_m3" %in% y)
     ids <- names(s)[s]
     if (length(ids) > 0) {
-      m <- matrix(NA, nrow = nrow(QcontribDown), ncol = length(ids))
+      m <- matrix(NA, nrow = nRow, ncol = length(ids))
       colnames(m) <- ids
       return(m)
     }

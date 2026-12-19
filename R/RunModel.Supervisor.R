@@ -108,9 +108,13 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
 
   # Set Outputs to archive for final restitution
   outputVars <- lapply(SD_Ids, function(id) {
-    ov <- c("Qsim_m3", "Qover_m3")
+    # QsimDown is archived for every SD node, not only GR ones: the model of a
+    # routed node, including a reservoir with a modelled upstream node, returns
+    # this item for the whole period in the plain path, whereas the step by step
+    # run leaves on it the value of the last time step only (#220)
+    ov <- c("Qsim_m3", "Qover_m3", "QsimDown")
     if (inherits(x$InputsModel[[id]], "GR")) {
-      ov <- c(ov, "Qsim", "QsimDown")
+      ov <- c(ov, "Qsim")
     }
     if (x$InputsModel[[id]]$hasDiversion) {
       ov <- c(ov, "Qdiv_m3")
@@ -142,7 +146,11 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
   }
 
   # Store OutputsModel for step by step simulation
-  x$storedOutputs <- initStoredOutputs(x, outputVars)
+  x$storedOutputs <- initStoredOutputs(
+    x,
+    outputVars,
+    nRow = length(IndPeriod_Run)
+  )
 
   message("Processing: 0%", appendLF = FALSE)
   iProgressSteps <- round(length(lSuperTS) * seq(0.1, 0.9, 0.1))
@@ -268,6 +276,30 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
         1e3
     }
     x$OutputsModel[[id]]$RunOptions$WarmUpQsim_m3 <- OM_WarmUp[[id]]$Qsim_m3
+    # Warm-up items produced by the model of the node: the warm-up pass is run
+    # with IndPeriod_WarmUp set to zero, so the warm-up tranche of the network is
+    # available as the run period of OM_WarmUp. It is restituted here with the
+    # item names used by the plain path (RunModel.GRiwrmInputsModel), i.e.
+    # "WarmUp" followed by the name of the run-period item (#220). The items are
+    # the ones written by the model of the node itself:
+    # - RunModel_Reservoir writes WarmUpVsim and WarmUpQover_m3 (and WarmUpQdiv_m3
+    #   on a node with a Diversion),
+    # - RunModel_Routing writes WarmUpQover_m3 for a routed node, whereas a GR
+    #   node model does not,
+    # - RunModel_Diversion writes WarmUpQdiv_m3 on a node with a Diversion
+    warmUpVars <- character(0)
+    if (x$InputsModel[[id]]$isReservoir) {
+      warmUpVars <- c(warmUpVars, "Vsim", "Qover_m3")
+    } else if (!inherits(x$InputsModel[[id]], "GR")) {
+      warmUpVars <- c(warmUpVars, "Qover_m3")
+    }
+    if (x$InputsModel[[id]]$hasDiversion) {
+      warmUpVars <- c(warmUpVars, "Qdiv_m3")
+    }
+    for (warmUpVar in intersect(warmUpVars, names(OM_WarmUp[[id]]))) {
+      x$OutputsModel[[id]]$RunOptions[[paste0("WarmUp", warmUpVar)]] <-
+        OM_WarmUp[[id]][[warmUpVar]]
+    }
     x$OutputsModel[[id]]$RunOptions$Param <- Param[[id]]
   }
 
