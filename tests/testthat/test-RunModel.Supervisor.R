@@ -291,6 +291,11 @@ runQuiet <- function(expr) {
   suppressWarnings(suppressMessages(expr))
 }
 
+# names of the numeric items of an OutputsModel for which predicate is TRUE
+itemNamesWhere <- function(OM, pred) {
+  names(OM)[vapply(OM, pred, logical(1))]
+}
+
 test_that("RunModel.Supervisor does not apply the Diversion post-process to a reservoir node", {
   e <- setupReservoirDiversion()
   OM_Plain <- runQuiet(
@@ -329,11 +334,11 @@ test_that("RunModel.Supervisor does not apply the Diversion post-process to a re
     }
   )
   # the Diversion post-process used to write Qsim_m3 / sum(BasinAreas) = NaN
-  nanItems <- Filter(
-    function(v) is.numeric(v) && any(is.nan(v)),
-    OM_Supervisor[["BPV"]]
+  nanItems <- itemNamesWhere(
+    OM_Supervisor[["BPV"]],
+    function(v) is.numeric(v) && any(is.nan(v))
   )
-  expect_equal(names(nanItems), character(0))
+  expect_equal(nanItems, character(0))
 })
 
 test_that("RunModel.Supervisor with a controller on the Qdiv of a reservoir node
@@ -405,6 +410,41 @@ test_that("RunModel.Supervisor propagates the volume diverted by a reservoir nod
     sum(OM_Supervisor[["LAKE"]]$Qinflows_m3),
     sum(OM_Supervisor[["BPV"]]$Qdiv_m3)
   )
+})
+
+test_that("RunModel.Supervisor archives the outputs of a reservoir that has no modelled upstream", {
+  # the configuration that used to fail with
+  # "number of items to replace is not a multiple of replacement length": the
+  # reservoir is fed only by unmodelled direct injections, so the model of the
+  # node has no routed inflow to return for the archived Qinflows_m3 item
+  e <- setupReservoirDiversion()
+  sv <- CreateSupervisor(e$InputsModel)
+  errorMessage <- tryCatch(
+    {
+      OM_Supervisor <- runQuiet(
+        RunModel(
+          sv,
+          RunOptions = e$RunOptions,
+          Param = e$Param
+        )
+      )
+      NULL
+    },
+    error = function(e) {
+      conditionMessage(e)
+    }
+  )
+  expect_null(
+    errorMessage,
+    info = paste("supervised run failed:", errorMessage)
+  )
+  # an item that is not produced by the model is not archived, and is not
+  # restituted as an all-NA series either
+  archivedNA <- itemNamesWhere(
+    OM_Supervisor[["BPV"]],
+    function(v) is.numeric(v) && all(is.na(v))
+  )
+  expect_equal(archivedNA, character(0))
 })
 
 test_that("RunModel.Supervisor should be able to run with Yinit", {
