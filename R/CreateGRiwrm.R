@@ -50,7 +50,7 @@
 #'  * `down` ([character]): identifier of the node downstream of the current
 #'  node ([NA] for the most downstream node)
 #'  * `length` ([numeric]): hydraulic distance to the downstream node in km
-#'  ([NA] for the most downstream node). For an unmodelled node (`model = NA`)
+#'  ([NA] for the most downstream node). For an unmodeled node (`model = NA`)
 #'  whose downstream node is a reservoir, the declared length is only used for
 #'  the consistency of the network: its flows are added directly to the reservoir
 #'  storage without any routing and [RunModel_Reservoir] ignores it, which is

@@ -131,7 +131,7 @@ doSupervision <- function(supervisor, Yinit = NULL) {
 initStoredOutputs <- function(x, outputVars, nRow) {
   # The matrix of the downstream contributions is built on the `Qsim` item of the
   # OutputsModel of the nodes, an item that not every node model produces: in a
-  # network made of reservoirs and unmodelled direct injections, no node returns
+  # network made of reservoirs and unmodeled direct injections, no node returns
   # `Qsim` and the matrix comes out empty. The number of rows of the matrices
   # used to archive the step by step outputs is therefore taken from the run
   # period length given by the caller, not from this matrix (#220)

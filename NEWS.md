@@ -4,7 +4,7 @@ Bug fixes:
 ----------
 
 * CreateInputsModel: a network without any rainfall-runoff node, e.g. a
-  reservoir supplied by unmodelled direct injections only, can be created
+  reservoir supplied by unmodeled direct injections only, can be created
   again: the time step of the model was derived from the nodes of class `GR`
   only and the check failed when the network had none (#216).
 * RunModel_Reservoir: the volume diverted by a Diversion located on a
@@ -22,17 +22,17 @@ Bug fixes:
   values as in the simulation without a supervisor (#220).
 * RunModel.Supervisor: the matrices that archive the step by step outputs are
   no more sized from a `Qsim` item that no model of a network made of
-  reservoirs and unmodelled direct injections produces, and an output item
+  reservoirs and unmodeled direct injections produces, and an output item
   that is not produced by the model of a node is skipped instead of raising
   "number of items to replace is not a multiple of replacement length". The
   `Qinflows_m3` item is now returned by a reservoir node even when it has no
-  modelled upstream node (#220).
+  modeled upstream node (#220).
 
 Changes:
 --------
 
 * CreateGRiwrm: a warning is emitted when the `length` declared for an
-  unmodelled node (`model = NA`) whose downstream node is a reservoir is not
+  unmodeled node (`model = NA`) whose downstream node is a reservoir is not
   zero: this distance has no effect, the flows of the node are added directly
   to the reservoir storage without routing (#223).
 * CreateInputsModel: a warning is emitted when a non-zero `Qmin` column is
@@ -44,11 +44,11 @@ Documentation:
 --------------
 
 * RunModel_Reservoir: the `Qover_m3` item is described as the deficit of the
-  unmodelled direct withdrawals, zero when the node has none or when they are
+  unmodeled direct withdrawals, zero when the node has none or when they are
   satisfied, and no more as the unmet part of a Diversion demand: the latter
   is obtained by the user as `(-Qinf[, id]) - Qdiv_m3`. The `Qinflows_m3`
   item, the order in which the volume balance of the reservoir is applied,
-  and the absence of routing of the unmodelled upstream nodes of a reservoir
+  and the absence of routing of the unmodeled upstream nodes of a reservoir
   are documented (#218).
 * RunModel.GRiwrmInputsModel: the documented default value of
   `forceReservoirObs` is corrected to `FALSE` (`TRUE` is the default of

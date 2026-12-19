@@ -23,8 +23,8 @@
 #'
 #' The volume balance of the reservoir is applied on each time step in the
 #' following order:
-#' 1. the flows routed from the modelled upstream nodes and the flows of the
-#' unmodelled direct injection nodes are added to the volume stored at the
+#' 1. the flows routed from the modeled upstream nodes and the flows of the
+#' unmodeled direct injection nodes are added to the volume stored at the
 #' previous time step,
 #' 2. if the resulting volume is negative, the missing volume is reported by
 #' `Qover_m3` and the stored volume is set to zero,
@@ -32,7 +32,9 @@
 #' the volume available in the reservoir,
 #' 4. the flow targeted by `Qrelease` is released, limited by the volume
 #' available in the reservoir except in the forced mode described above,
-#' 5. the volume exceeding `Vmax` is added to the released flow.
+#' 5. the volume exceeding `Vmax` is added to the released flow, except in the
+#' forced mode described above (`forceReservoirObs = TRUE`), where no
+#' correction of the overflow is applied.
 #'
 #' By default, the initial reservoir volume at the beginning of the warm-up period
 #' is equal to the half of the maximum reservoir capacity.
@@ -61,7 +63,9 @@
 #' volumes that cannot be operated due to an empty reservoir are notified by the
 #' item `Qover_m3` in the returned *OutputsModel* object, and the same deficit
 #' calculated on the warm-up period by the `WarmUpQover_m3` item of its
-#' `RunOptions` item. The part of a Diversion demand that cannot be operated is
+#' `RunOptions` item. This warm-up deficit is restituted as well by a supervised
+#' simulation of the network, in the same item (See [RunModel.Supervisor]). The
+#' part of a Diversion demand that cannot be operated is
 #' not notified: it is obtained as the difference between the demand assigned in
 #' `Qinf` and the `Qdiv_m3` item returned for the node.
 #'
@@ -74,17 +78,17 @@
 #' - `Vsim`: representing the water volume time series in m3
 #' - `Qsim_m3`: flow released by the reservoir in cubic meters by time step
 #' (see Details)
-#' - `Qinflows_m3`: inflows routed to the reservoir from its modelled upstream
+#' - `Qinflows_m3`: inflows routed to the reservoir from its modeled upstream
 #' nodes in cubic meters by time step. The item is present in all cases: it
-#' contains only zeros when all the upstream nodes are unmodelled direct injection
+#' contains only zeros when all the upstream nodes are unmodeled direct injection
 #' nodes, as their flows are added directly to the reservoir volume (See Details)
 #' - `Qdiv_m3`: only present in case of Diversion in the node, diverted flow in
 #' cubic meters per time step. The latter differs from the flows time series provided
 #' in argument `Qinf` of [CreateInputsModel.GRiwrm] by the limitation due to the
 #' volume available in the reservoir
-#' - `Qover_m3`: volumes of the unmodelled direct withdrawals that cannot be
+#' - `Qover_m3`: volumes of the unmodeled direct withdrawals that cannot be
 #' operated because the reservoir is empty (See Details). The item is present in
-#' all cases: it contains only zeros when the node has no unmodelled direct
+#' all cases: it contains only zeros when the node has no unmodeled direct
 #' withdrawal or when they are all satisfied. It does not report the part of a
 #' Diversion demand that cannot be operated: this one is obtained as
 #' `(-Qinf[, id]) - Qdiv_m3`, `id` being the ID of the reservoir node and the
@@ -160,7 +164,7 @@ RunModel_Reservoir <- function(InputsModel, RunOptions, Param) {
     class(OutputsModel) <- c("OutputsModel", class(OutputsModel))
     QinflowsTot_m3 <- rep(0, length(IndPerTot))
     # The model always returns the `Qinflows_m3` item: it contains only zeros
-    # when the node has no modelled upstream node, the flows of the unmodelled
+    # when the node has no modeled upstream node, the flows of the unmodeled
     # direct injections being added directly to the stored volume (#220)
     OutputsModel$Qinflows_m3 <- rep(0, length(RunOptions$IndPeriod_Run))
   }
@@ -228,7 +232,7 @@ RunModel_Reservoir <- function(InputsModel, RunOptions, Param) {
     OutputsModel$RunOptions$WarmUpQsim_m3 <- Qsim_m3[iWarmUp]
     OutputsModel$RunOptions$WarmUpVsim <- Vsim[iWarmUp]
     # Same single writing rule as for `Qover_m3` on the run period: the deficit
-    # of the unmodelled direct abstractions is computed on the whole simulated
+    # of the unmodeled direct abstractions is computed on the whole simulated
     # period and its warm-up tranche is written here, so that it is never the
     # value inherited from RunModel_Routing (which notifies the over-abstractions
     # of the routed inflows) (#222)
