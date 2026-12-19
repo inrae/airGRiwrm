@@ -221,7 +221,10 @@ setupReservoirDiversion <- function(divOutlet = NA) {
   nodesR <- data.frame(
     id = c("INJ", "CONS", "BPV", "BPV", "DUMMY"),
     down = c("BPV", "BPV", NA, divOutlet, NA),
-    length = c(0, 0, NA, NA, NA),
+    # a Diversion row with a defined downstream node requires a length, zero so
+    # that the diverted volume reaches the receiving node at the same time step,
+    # and NA when the diverted volume leaves the network
+    length = c(0, 0, NA, if (is.na(divOutlet)) NA else 0, NA),
     area = c(NA_real_, NA_real_, NA_real_, NA_real_, 100),
     model = c(NA, NA, "RunModel_Reservoir", "Diversion", "RunModel_GR4J"),
     stringsAsFactors = FALSE
@@ -241,6 +244,11 @@ setupReservoirDiversion <- function(divOutlet = NA) {
   }
   griwrmR <- CreateGRiwrm(nodesR)
   Precip <- PotEvap <- matrix(0, nTS, 1, dimnames = list(NULL, "DUMMY"))
+  Qrelease <- data.frame(BPV = rep(0, nTS))
+  if (!is.na(divOutlet)) {
+    # NA release: the receiving reservoir works in pass-through mode
+    Qrelease[[divOutlet]] <- rep(NA_real_, nTS)
+  }
   inputsR <- suppressWarnings(
     CreateInputsModel(
       griwrmR,
@@ -252,7 +260,7 @@ setupReservoirDiversion <- function(divOutlet = NA) {
         CONS = rep(-110000, nTS),
         BPV = rep(-290000, nTS)
       ),
-      Qrelease = data.frame(BPV = rep(0, nTS))
+      Qrelease = Qrelease
     )
   )
   # no warm-up period, as in the MRE of the ticket: the warnings of airGR about
@@ -326,6 +334,77 @@ test_that("RunModel.Supervisor does not apply the Diversion post-process to a re
     OM_Supervisor[["BPV"]]
   )
   expect_equal(names(nanItems), character(0))
+})
+
+test_that("RunModel.Supervisor with a controller on the Qdiv of a reservoir node
+           realises the demanded abstraction", {
+  e <- setupReservoirDiversion()
+  OM_Plain <- runQuiet(
+    RunModel(
+      e$InputsModel,
+      RunOptions = e$RunOptions,
+      Param = e$Param
+    )
+  )
+  sv <- CreateSupervisor(e$InputsModel)
+  # the sign convention of a Qdiv controller is the one of a DirectInjection:
+  # a negative U abstracts water (see setDataToLocation)
+  invisible(
+    CreateController(
+      sv,
+      ctrl.id = "alimStock",
+      Y = "BPV$Vsim",
+      U = "BPV$Qdiv",
+      FUN = function(y) {
+        rep(-290000, length(y))
+      }
+    )
+  )
+  OM_Supervisor <- runQuiet(
+    RunModel(
+      sv,
+      RunOptions = e$RunOptions,
+      Param = e$Param
+    )
+  )
+  expect_equal(OM_Supervisor[["BPV"]]$Qdiv_m3, rep(290000, e$nTS))
+  expect_equal(OM_Supervisor[["BPV"]]$Vsim, rep(559321.5, e$nTS))
+  expect_equal(
+    OM_Supervisor[["BPV"]]$Qdiv_m3,
+    OM_Plain[["BPV"]]$Qdiv_m3
+  )
+  expect_equal(OM_Supervisor[["BPV"]]$Vsim, OM_Plain[["BPV"]]$Vsim)
+})
+
+test_that("RunModel.Supervisor propagates the volume diverted by a reservoir node
+           to the outlet of its diversion", {
+  e <- setupReservoirDiversion(divOutlet = "LAKE")
+  OM_Plain <- runQuiet(
+    RunModel(
+      e$InputsModel,
+      RunOptions = e$RunOptions,
+      Param = e$Param
+    )
+  )
+  sv <- CreateSupervisor(e$InputsModel)
+  OM_Supervisor <- runQuiet(
+    RunModel(
+      sv,
+      RunOptions = e$RunOptions,
+      Param = e$Param
+    )
+  )
+  # the receiving node gets the abstraction realised by RunModel_Reservoir, not
+  # the one recomputed from the released flow
+  expect_equal(OM_Supervisor[["LAKE"]]$Qinflows_m3, rep(290000, e$nTS))
+  expect_equal(
+    OM_Supervisor[["LAKE"]]$Qinflows_m3,
+    OM_Plain[["LAKE"]]$Qinflows_m3
+  )
+  expect_equal(
+    sum(OM_Supervisor[["LAKE"]]$Qinflows_m3),
+    sum(OM_Supervisor[["BPV"]]$Qdiv_m3)
+  )
 })
 
 test_that("RunModel.Supervisor should be able to run with Yinit", {
