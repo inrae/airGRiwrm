@@ -475,7 +475,8 @@ test_that("Qmin is not used by the diversion rule of a reservoir #217", {
   expect_equal(OM_Qmin$Dam$Vsim, OM_noQmin$Dam$Vsim)
   # analytic values, Qmin = 1e5 present: V0 = 5e5 m3 and 2e5 m3 in at each step
   # step 1: 7e5 available => 4e5 diverted, 1e5 released, 2e5 stored
-  # step 2: 2e5 available (2e5 - 2e5 stored) => all diverted, nothing released
+  # step 2: 4e5 available => 4e5 diverted, nothing released, nothing stored
+  # step 3 onwards: 2e5 available => all diverted, nothing released
   expect_equal(OM_Qmin$Dam$Qdiv_m3, c(4e5, 4e5, rep(2e5, 4)))
   expect_equal(OM_Qmin$Dam$Qsim_m3, c(1e5, rep(0, 5)))
   expect_equal(OM_Qmin$Dam$Vsim, c(2e5, rep(0, 5)))
