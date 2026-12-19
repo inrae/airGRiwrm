@@ -147,7 +147,9 @@ RunModel_Reservoir <- function(InputsModel, RunOptions, Param) {
     names(OutputsModel)[names(OutputsModel) == "Qsim_m3"] <- "Qinflows_m3"
     OutputsModel$Qsim <- NULL
     OutputsModel$RunOptions$WarmUpQsim <- NULL
-    Qinflows_m3 <- c(
+    # inflows over the whole simulated period, warm-up and run periods together:
+    # the `Qinflows_m3` item of the returned object covers the run period only
+    QinflowsTot_m3 <- c(
       OutputsModel$RunOptions$WarmUpQsim_m3,
       OutputsModel$Qinflows_m3
     )
@@ -156,16 +158,17 @@ RunModel_Reservoir <- function(InputsModel, RunOptions, Param) {
       DatesR = InputsModel$DatesR[RunOptions$IndPeriod_Run]
     )
     class(OutputsModel) <- c("OutputsModel", class(OutputsModel))
-    Qinflows_m3 <- rep(0, length(IndPerTot))
-    # The item is always returned, even without modelled upstream node, because
-    # it is archived for every reservoir node by RunModel.Supervisor (#220)
+    QinflowsTot_m3 <- rep(0, length(IndPerTot))
+    # The model always returns the `Qinflows_m3` item: it contains only zeros
+    # when the node has no modelled upstream node, the flows of the unmodelled
+    # direct injections being added directly to the stored volume (#220)
     OutputsModel$Qinflows_m3 <- rep(0, length(RunOptions$IndPeriod_Run))
   }
   if (ncol(Qdirect) > 0) {
     if (ncol(Qdirect) > 1) {
       Qdirect <- rowSums(Qdirect)
     }
-    Qinflows_m3 <- Qinflows_m3 + Qdirect
+    QinflowsTot_m3 <- QinflowsTot_m3 + Qdirect
   } else {
     Qdirect <- NULL
   }
@@ -186,7 +189,7 @@ RunModel_Reservoir <- function(InputsModel, RunOptions, Param) {
 
   # Time series volume and release calculation
   for (i in iPerTot) {
-    Vsim[i] <- V0 + Qinflows_m3[i]
+    Vsim[i] <- V0 + QinflowsTot_m3[i]
 
     if (Vsim[i] < 0) {
       Qover_m3[i] <- -Vsim[i]

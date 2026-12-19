@@ -235,6 +235,7 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
           )
       }
       # Storing Qsim_m3 and Qdiv_m3 data.frames
+      stored <- character(0)
       for (outputVar in outputVars[[id]]) {
         outputItem <- x$OutputsModel[[id]][[outputVar]]
         if (is.null(outputItem)) {
@@ -244,10 +245,9 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
           next
         }
         x$storedOutputs[[outputVar]][x$idx.output, id] <- outputItem
-        if (!outputVar %in% producedVars[[id]]) {
-          producedVars[[id]] <- c(producedVars[[id]], outputVar)
-        }
+        stored <- c(stored, outputVar)
       }
+      producedVars[[id]] <- union(producedVars[[id]], stored)
       # Routing Qsim_m3 and Qdiv_m3 to Qupstream of downstream nodes
       updateQupstream.Supervisor(x, id, iTS)
     }
