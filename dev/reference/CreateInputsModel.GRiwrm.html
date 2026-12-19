@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">airGRiwrm</a>
 
-    <small class="nav-text text-danger me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="In-development version">0.8.1.9001</small>
+    <small class="nav-text text-danger me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="In-development version">0.8.1.9002</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -130,7 +130,11 @@ the model and positive flows are injected to the model</p></dd>
 <dt id="arg-qmin">Qmin<a class="anchor" aria-label="anchor" href="#arg-qmin"></a></dt>
 <dd><p>(optional) <a href="https://rdrr.io/r/base/matrix.html" class="external-link">matrix</a> or <a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a> of <a href="https://rdrr.io/r/base/numeric.html" class="external-link">numeric</a> containing
 minimum flows that must be provided downstream of a node with a Diversion [m³ per
-time step]. Default is zero. Column names correspond to node IDs</p></dd>
+time step]. Default is zero. Column names correspond to node IDs.
+A Diversion located on a reservoir node does not use this value: the
+volume that can be abstracted there is limited by the volume stored in
+the reservoir (See <a href="RunModel_Reservoir.html">RunModel_Reservoir</a>), so a non-zero <code>Qmin</code> column
+for such a node is ignored and the user is warned about it</p></dd>
 
 
 <dt id="arg-qrelease">Qrelease<a class="anchor" aria-label="anchor" href="#arg-qrelease"></a></dt>

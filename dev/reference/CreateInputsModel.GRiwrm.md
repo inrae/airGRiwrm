@@ -78,7 +78,13 @@ CreateInputsModel(
   [data.frame](https://rdrr.io/r/base/data.frame.html) of
   [numeric](https://rdrr.io/r/base/numeric.html) containing minimum
   flows that must be provided downstream of a node with a Diversion \[m³
-  per time step\]. Default is zero. Column names correspond to node IDs
+  per time step\]. Default is zero. Column names correspond to node IDs.
+  A Diversion located on a reservoir node does not use this value: the
+  volume that can be abstracted there is limited by the volume stored in
+  the reservoir (See
+  [RunModel_Reservoir](https://inrae.github.io/airGRiwrm/dev/reference/RunModel_Reservoir.md)),
+  so a non-zero `Qmin` column for such a node is ignored and the user is
+  warned about it
 
 - Qrelease:
 

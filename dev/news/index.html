@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">airGRiwrm</a>
 
-    <small class="nav-text text-danger me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="In-development version">0.8.1.9001</small>
+    <small class="nav-text text-danger me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="In-development version">0.8.1.9002</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -60,6 +60,31 @@
       <small>Source: <a href="https://forge.inrae.fr/airgriwrm/airgriwrm/-/blob/master/NEWS.md" class="external-link"><code>NEWS.md</code></a></small>
     </div>
 
+    <div class="section level2">
+<h2 class="pkg-version" data-toc-text="0.8.2" id="airgriwrm-082">airGRiwrm 0.8.2<a class="anchor" aria-label="anchor" href="#airgriwrm-082"></a></h2>
+<div class="section level3">
+<h3 id="bug-fixes-0-8-2">Bug fixes:<a class="anchor" aria-label="anchor" href="#bug-fixes-0-8-2"></a></h3>
+<ul><li>CreateInputsModel: a network without any rainfall-runoff node, e.g. a reservoir supplied by unmodeled direct injections only, can be created again: the time step of the model was derived from the nodes of class <code>GR</code> only and the check failed when the network had none (<a href="https://forge.inrae.fr/airgriwrm/airgriwrm/-/issues/216" class="external-link">#216</a>).</li>
+<li>RunModel_Reservoir: the volume diverted by a Diversion located on a reservoir node is now limited by the volume stored in the reservoir. The <code>Qmin</code> minimum flow, which is meaningless for a reservoir, is no more part of this rule; the rule applied at the Diversion of a node that is not a reservoir is unchanged (<a href="https://forge.inrae.fr/airgriwrm/airgriwrm/-/issues/217" class="external-link">#217</a>).</li>
+<li>RunModel.Supervisor: the Diversion post-process is no more applied to a reservoir node in the step by step simulation: <code>RunModel_Reservoir</code> has already abstracted the diverted volume and reapplying the river rule set <code>Qdiv_m3</code> to zero and <code>Qsim</code> to <code>NaN</code> (<a href="https://forge.inrae.fr/airgriwrm/airgriwrm/-/issues/220" class="external-link">#220</a>).</li>
+<li>RunModel.Supervisor: the warm-up period items written by the model of a node (<code>WarmUpVsim</code>, <code>WarmUpQover_m3</code> and <code>WarmUpQdiv_m3</code>) are now returned in the <code>RunOptions</code> item of its <em>OutputsModel</em>, with the same names and values as in the simulation without a supervisor (<a href="https://forge.inrae.fr/airgriwrm/airgriwrm/-/issues/220" class="external-link">#220</a>).</li>
+<li>RunModel.Supervisor: the matrices that archive the step by step outputs are no more sized from a <code>Qsim</code> item that no model of a network made of reservoirs and unmodeled direct injections produces, and an output item that is not produced by the model of a node is skipped instead of raising “number of items to replace is not a multiple of replacement length”. The <code>Qinflows_m3</code> item is now returned by a reservoir node even when it has no modeled upstream node (<a href="https://forge.inrae.fr/airgriwrm/airgriwrm/-/issues/220" class="external-link">#220</a>).</li>
+</ul></div>
+<div class="section level3">
+<h3 id="changes-0-8-2">Changes:<a class="anchor" aria-label="anchor" href="#changes-0-8-2"></a></h3>
+<ul><li>CreateGRiwrm: a warning is emitted when the <code>length</code> declared for an unmodeled node (<code>model = NA</code>) whose downstream node is a reservoir is not zero: this distance has no effect, the flows of the node are added directly to the reservoir storage without routing (<a href="https://forge.inrae.fr/airgriwrm/airgriwrm/-/issues/223" class="external-link">#223</a>).</li>
+<li>CreateInputsModel: a warning is emitted when a non-zero <code>Qmin</code> column is provided for a reservoir node: this minimum flow is not used by a Diversion located on such a node, where the abstractable volume is limited by the stored volume (<a href="https://forge.inrae.fr/airgriwrm/airgriwrm/-/issues/223" class="external-link">#223</a>).</li>
+</ul></div>
+<div class="section level3">
+<h3 id="documentation-0-8-2">Documentation:<a class="anchor" aria-label="anchor" href="#documentation-0-8-2"></a></h3>
+<ul><li>RunModel_Reservoir: the <code>Qover_m3</code> item is described as the deficit of the unmodeled direct withdrawals, zero when the node has none or when they are satisfied, and no more as the unmet part of a Diversion demand: the latter is obtained by the user as <code>(-Qinf[, id]) - Qdiv_m3</code>. The <code>Qinflows_m3</code> item, the order in which the volume balance of the reservoir is applied, and the absence of routing of the unmodeled upstream nodes of a reservoir are documented (<a href="https://forge.inrae.fr/airgriwrm/airgriwrm/-/issues/218" class="external-link">#218</a>).</li>
+<li>RunModel.GRiwrmInputsModel: the documented default value of <code>forceReservoirObs</code> is corrected to <code>FALSE</code> (<code>TRUE</code> is the default of <code>Calibration</code>), and the mode is described in the details of <code>RunModel_Reservoir</code>: the volume conservation of the reservoir is not handled when the reservoir is empty or overflowing, so the volume balance of the network is not closed, while a diverted flow remains limited by the volume available in the reservoir (<a href="https://forge.inrae.fr/airgriwrm/airgriwrm/-/issues/219" class="external-link">#219</a>).</li>
+</ul></div>
+<div class="section level3">
+<h3 id="internal-changes-0-8-2">Internal changes:<a class="anchor" aria-label="anchor" href="#internal-changes-0-8-2"></a></h3>
+<ul><li>RunModel_Reservoir: <code>Qover_m3</code> and <code>RunOptions$WarmUpQover_m3</code> are written once, with the deficit calculated by the reservoir model itself on the whole simulated period; the value inherited from the routing of the inflows by <code>RunModel_Routing</code> is never the returned one (<a href="https://forge.inrae.fr/airgriwrm/airgriwrm/-/issues/222" class="external-link">#222</a>).</li>
+</ul></div>
+</div>
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="0.8.1" id="airgriwrm-081">airGRiwrm 0.8.1<a class="anchor" aria-label="anchor" href="#airgriwrm-081"></a></h2><p class="text-muted">CRAN release: 2026-11-08</p>
 <div class="section level3">

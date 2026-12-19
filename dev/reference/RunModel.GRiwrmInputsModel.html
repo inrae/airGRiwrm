@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">airGRiwrm</a>
 
-    <small class="nav-text text-danger me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="In-development version">0.8.1.9001</small>
+    <small class="nav-text text-danger me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="In-development version">0.8.1.9002</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -89,8 +89,12 @@
 
 <dt id="arg-forcereservoirobs">forceReservoirObs<a class="anchor" aria-label="anchor" href="#arg-forcereservoirobs"></a></dt>
 <dd><p>boolean indicating if reservoir observed flows
-must be forced during the model run. Default is <code>TRUE</code> (See details of
-<a href="RunModel_Reservoir.html">RunModel_Reservoir</a>)</p></dd>
+must be forced during the model run. Default is <code>FALSE</code> (<code>TRUE</code> in
+<a href="Calibration.html">Calibration</a>). When <code>TRUE</code>, the volume conservation of the reservoir nodes is
+not handled whenever the reservoir is empty or overflowing: the flow targeted
+by <code>Qrelease</code> is released without being limited by the stored volume and the
+volume exceeding <code>Vmax</code> is not added to the released flow, so that the volume
+balance of the network is not closed (See details of <a href="RunModel_Reservoir.html">RunModel_Reservoir</a>)</p></dd>
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>

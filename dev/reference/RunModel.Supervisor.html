@@ -9,7 +9,7 @@ containing a Supervisor."><meta property="og:image" content="https://inrae.githu
 
     <a class="navbar-brand me-2" href="../index.html">airGRiwrm</a>
 
-    <small class="nav-text text-danger me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="In-development version">0.8.1.9001</small>
+    <small class="nav-text text-danger me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="In-development version">0.8.1.9002</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -105,7 +105,12 @@ Each item is a vector of numerical parameters</p></dd>
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p><em>GRiwrmOutputsModel</em> object which is a list of <em>OutputsModel</em> objects (See <a href="https://rdrr.io/pkg/airGR/man/RunModel.html" class="external-link">airGR::RunModel</a>) for each node of the semi-distributed model</p>
+    <p><em>GRiwrmOutputsModel</em> object which is a list of <em>OutputsModel</em> objects (See <a href="https://rdrr.io/pkg/airGR/man/RunModel.html" class="external-link">airGR::RunModel</a>) for each node of the semi-distributed model.
+The <code>RunOptions</code> item of each node <em>OutputsModel</em> contains the items of its
+warm-up period: <code>WarmUpQsim_m3</code> for every node, <code>WarmUpQsim</code> for the nodes
+with a catchment area, and the items written by the model of the node itself,
+<code>WarmUpVsim</code> and <code>WarmUpQover_m3</code> for a reservoir node, <code>WarmUpQover_m3</code> for
+another routed node and <code>WarmUpQdiv_m3</code> for a node with a Diversion</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
@@ -114,6 +119,17 @@ time step when no simulation data are available.
 It's a list with items named by the controller ids, and each item is a
 matrix with one column by controlled and/or measured variable <code>Y</code> for this
 controller and one row by supervision time step (See <a href="CreateSupervisor.html">CreateSupervisor</a>).</p>
+<p>The warm-up period defined in <code>RunOptions</code> is not simulated inside the step by
+step supervision loop: it is simulated in a pass preceding the loop, without
+any supervision. The items of this period that are written by the model of a
+node are returned in the <code>RunOptions</code> item of its <em>OutputsModel</em> with the same
+values as in the object returned by <a href="RunModel.GRiwrmInputsModel.html">RunModel.GRiwrmInputsModel</a>, and with the
+same item names for the nodes whose model writes them. The supervision
+additionally derives from the archived series a <code>Qsim</code> flow and a
+<code>WarmUpQsim</code> tranche for a routed node whose own model does not write them,
+i.e. a reservoir fed by a modeled upstream node (See the Details of
+<a href="RunModel_Reservoir.html">RunModel_Reservoir</a> and the return value of <a href="RunModel.InputsModel.html">RunModel.InputsModel</a> for the
+items written by each model).</p>
     </div>
 
     <div class="section level2">

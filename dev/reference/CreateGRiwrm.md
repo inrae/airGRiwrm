@@ -52,7 +52,13 @@ columns:
 
 - `length` ([numeric](https://rdrr.io/r/base/numeric.html)): hydraulic
   distance to the downstream node in km
-  ([NA](https://rdrr.io/r/base/NA.html) for the most downstream node)
+  ([NA](https://rdrr.io/r/base/NA.html) for the most downstream node).
+  For an unmodeled node (`model = NA`) whose downstream node is a
+  reservoir, the declared length is only used for the consistency of the
+  network: its flows are added directly to the reservoir storage without
+  any routing and
+  [RunModel_Reservoir](https://inrae.github.io/airGRiwrm/dev/reference/RunModel_Reservoir.md)
+  ignores it, which is reported by a warning
 
 - `area` ([numeric](https://rdrr.io/r/base/numeric.html)): total area of
   the basin starting from the current node location (including upstream
@@ -111,7 +117,10 @@ The "model" column should be filled by one of the following:
   calibrated at once.
 
 - `NA` for injecting (or abstracting) a flow time series at the location
-  of the node (direct flow injection)
+  of the node (direct flow injection). The flow of such a node connected
+  to a reservoir node is added directly to the volume stored in the
+  reservoir, without routing (See:
+  [RunModel_Reservoir](https://inrae.github.io/airGRiwrm/dev/reference/RunModel_Reservoir.md))
 
 - `Diversion` for abstracting a flow time series from an existing node
   transfer it to another node. As a `Diversion` is attached to an

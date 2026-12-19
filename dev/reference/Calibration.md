@@ -54,7 +54,12 @@ Calibration(InputsModel, ...)
 - forceReservoirObs:
 
   boolean indicating if reservoir observed flows must be forced during
-  the model run. Default is `TRUE` (See details of
+  the model run. Default is `TRUE` (`FALSE` in
+  [RunModel.GRiwrmInputsModel](https://inrae.github.io/airGRiwrm/dev/reference/RunModel.GRiwrmInputsModel.md)).
+  When `TRUE`, the volume conservation of the reservoir nodes is not
+  handled whenever the reservoir is empty or overflowing, so that the
+  simulated flows correspond exactly to the flows targeted by `Qrelease`
+  and the volume balance of the network is not closed (See details of
   [RunModel_Reservoir](https://inrae.github.io/airGRiwrm/dev/reference/RunModel_Reservoir.md))
 
 - ...:

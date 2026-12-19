@@ -33,7 +33,14 @@ RunModel(x, RunOptions, Param, forceReservoirObs = FALSE, ...)
 - forceReservoirObs:
 
   boolean indicating if reservoir observed flows must be forced during
-  the model run. Default is `TRUE` (See details of
+  the model run. Default is `FALSE` (`TRUE` in
+  [Calibration](https://inrae.github.io/airGRiwrm/dev/reference/Calibration.md)).
+  When `TRUE`, the volume conservation of the reservoir nodes is not
+  handled whenever the reservoir is empty or overflowing: the flow
+  targeted by `Qrelease` is released without being limited by the stored
+  volume and the volume exceeding `Vmax` is not added to the released
+  flow, so that the volume balance of the network is not closed (See
+  details of
   [RunModel_Reservoir](https://inrae.github.io/airGRiwrm/dev/reference/RunModel_Reservoir.md))
 
 - ...:

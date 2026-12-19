@@ -49,7 +49,12 @@ RunModel(x, RunOptions, Param, Yinit = NULL, ...)
 
 *GRiwrmOutputsModel* object which is a list of *OutputsModel* objects
 (See [airGR::RunModel](https://rdrr.io/pkg/airGR/man/RunModel.html)) for
-each node of the semi-distributed model
+each node of the semi-distributed model. The `RunOptions` item of each
+node *OutputsModel* contains the items of its warm-up period:
+`WarmUpQsim_m3` for every node, `WarmUpQsim` for the nodes with a
+catchment area, and the items written by the model of the node itself,
+`WarmUpVsim` and `WarmUpQover_m3` for a reservoir node, `WarmUpQover_m3`
+for another routed node and `WarmUpQdiv_m3` for a node with a Diversion
 
 ## Details
 
@@ -59,6 +64,22 @@ with items named by the controller ids, and each item is a matrix with
 one column by controlled and/or measured variable `Y` for this
 controller and one row by supervision time step (See
 [CreateSupervisor](https://inrae.github.io/airGRiwrm/dev/reference/CreateSupervisor.md)).
+
+The warm-up period defined in `RunOptions` is not simulated inside the
+step by step supervision loop: it is simulated in a pass preceding the
+loop, without any supervision. The items of this period that are written
+by the model of a node are returned in the `RunOptions` item of its
+*OutputsModel* with the same values as in the object returned by
+[RunModel.GRiwrmInputsModel](https://inrae.github.io/airGRiwrm/dev/reference/RunModel.GRiwrmInputsModel.md),
+and with the same item names for the nodes whose model writes them. The
+supervision additionally derives from the archived series a `Qsim` flow
+and a `WarmUpQsim` tranche for a routed node whose own model does not
+write them, i.e. a reservoir fed by a modeled upstream node (See the
+Details of
+[RunModel_Reservoir](https://inrae.github.io/airGRiwrm/dev/reference/RunModel_Reservoir.md)
+and the return value of
+[RunModel.InputsModel](https://inrae.github.io/airGRiwrm/dev/reference/RunModel.InputsModel.md)
+for the items written by each model).
 
 ## Examples
 

@@ -9,7 +9,7 @@ function using the provided functions."><meta property="og:image" content="https
 
     <a class="navbar-brand me-2" href="../index.html">airGRiwrm</a>
 
-    <small class="nav-text text-danger me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="In-development version">0.8.1.9001</small>
+    <small class="nav-text text-danger me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="In-development version">0.8.1.9002</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -114,7 +114,11 @@ observed (<code>FALSE</code>) flows are used for calibration. Default is <code>T
 
 <dt id="arg-forcereservoirobs">forceReservoirObs<a class="anchor" aria-label="anchor" href="#arg-forcereservoirobs"></a></dt>
 <dd><p>boolean indicating if reservoir observed flows
-must be forced during the model run. Default is <code>TRUE</code> (See details of
+must be forced during the model run. Default is <code>TRUE</code> (<code>FALSE</code> in
+<a href="RunModel.GRiwrmInputsModel.html">RunModel.GRiwrmInputsModel</a>). When <code>TRUE</code>, the volume conservation of the
+reservoir nodes is not handled whenever the reservoir is empty or overflowing,
+so that the simulated flows correspond exactly to the flows targeted by
+<code>Qrelease</code> and the volume balance of the network is not closed (See details of
 <a href="RunModel_Reservoir.html">RunModel_Reservoir</a>)</p></dd>
 
 
