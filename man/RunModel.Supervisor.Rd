@@ -23,7 +23,12 @@ Each item is a vector of numerical parameters}
 \item{...}{Further arguments for compatibility with S3 methods}
 }
 \value{
-\emph{GRiwrmOutputsModel} object which is a list of \emph{OutputsModel} objects (See \link[airGR:RunModel]{airGR::RunModel}) for each node of the semi-distributed model
+\emph{GRiwrmOutputsModel} object which is a list of \emph{OutputsModel} objects (See \link[airGR:RunModel]{airGR::RunModel}) for each node of the semi-distributed model.
+The \code{RunOptions} item of each node \emph{OutputsModel} contains the items of its
+warm-up period: \code{WarmUpQsim_m3} for every node, \code{WarmUpQsim} for the nodes
+with a catchment area, and the items written by the model of the node itself,
+\code{WarmUpVsim} and \code{WarmUpQover_m3} for a reservoir node, \code{WarmUpQover_m3} for
+another routed node and \code{WarmUpQdiv_m3} for a node with a Diversion
 }
 \description{
 This function acts as \link{RunModel.GRiwrmInputsModel} but for a model
@@ -35,6 +40,14 @@ time step when no simulation data are available.
 It's a list with items named by the controller ids, and each item is a
 matrix with one column by controlled and/or measured variable \code{Y} for this
 controller and one row by supervision time step (See \link{CreateSupervisor}).
+
+The warm-up period defined in \code{RunOptions} is not simulated inside the step by
+step supervision loop: it is simulated in a pass preceding the loop, without
+any supervision. The items of this period that are written by the model of a
+node are returned in the \code{RunOptions} item of its \emph{OutputsModel} with the same
+item names and the same values as in the object returned by
+\link{RunModel.GRiwrmInputsModel} (See the Details of \link{RunModel_Reservoir} and the
+return value of \link{RunModel.InputsModel} for the items written by each model).
 }
 \examples{
 ###############################################################################
