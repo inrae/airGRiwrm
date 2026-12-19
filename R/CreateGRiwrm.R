@@ -246,6 +246,26 @@ checkNetworkConsistency <- function(db) {
       )
     }
   })
+  # A direct injection node (model = NA) whose downstream node is a reservoir
+  # brings its flows directly into the reservoir storage: no routing is done, so
+  # the declared `length` is ignored by RunModel_Reservoir (#223)
+  lapply(which(is.na(db$model) & !is.na(db$down)), function(i) {
+    node <- db[i, ]
+    if (
+      !is.na(node$length) &&
+        node$length != 0 &&
+        node$down %in% id_reservoirs
+    ) {
+      warning(
+        "The length of node ",
+        node$id,
+        " is not used: its downstream node ",
+        node$down,
+        " is a reservoir, so its inflows are added directly to the storage ",
+        "(no routing)."
+      )
+    }
+  })
   apply(db, 1, checkNode, simplify = FALSE)
 }
 
