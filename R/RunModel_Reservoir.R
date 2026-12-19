@@ -120,6 +120,9 @@ RunModel_Reservoir <- function(InputsModel, RunOptions, Param) {
     )
     class(OutputsModel) <- c("OutputsModel", class(OutputsModel))
     Qinflows_m3 <- rep(0, length(IndPerTot))
+    # The item is always returned, even without modelled upstream node, because
+    # it is archived for every reservoir node by RunModel.Supervisor (#220)
+    OutputsModel$Qinflows_m3 <- rep(0, length(RunOptions$IndPeriod_Run))
   }
   if (ncol(Qdirect) > 0) {
     if (ncol(Qdirect) > 1) {
@@ -154,10 +157,10 @@ RunModel_Reservoir <- function(InputsModel, RunOptions, Param) {
     }
 
     if (InputsModel$hasDiversion) {
-      Qdiv_m3[i] <- min(
-        Vsim[i] + InputsModel$Qmin[IndPerTot[i]],
-        InputsModel$Qdiv[IndPerTot[i]]
-      )
+      # The volume that can be diverted is limited by the stored volume: the
+      # Qmin threshold that keeps a flowing river downstream of a Diversion node
+      # is meaningless for a reservoir (#217)
+      Qdiv_m3[i] <- min(Vsim[i], InputsModel$Qdiv[IndPerTot[i]])
       Vsim[i] <- Vsim[i] - Qdiv_m3[i]
     }
 
@@ -192,9 +195,10 @@ RunModel_Reservoir <- function(InputsModel, RunOptions, Param) {
   iRun <- length(IndPerWarmUp) + seq(length(RunOptions$IndPeriod_Run))
   OutputsModel$Qsim_m3 <- Qsim_m3[iRun]
   OutputsModel$Vsim <- Vsim[iRun]
-  if (!is.null(Qdirect)) {
-    OutputsModel$Qover_m3 <- Qover_m3[iRun]
-  }
+  # The item is written once, with the deficit computed by the reservoir model
+  # itself: the value inherited from RunModel_Routing (which notifies the
+  # over-abstractions of the routed inflows) is never the returned one (#222)
+  OutputsModel$Qover_m3 <- Qover_m3[iRun]
   if (InputsModel$hasDiversion) {
     OutputsModel$Qdiv_m3 <- Qdiv_m3[iRun]
   }
