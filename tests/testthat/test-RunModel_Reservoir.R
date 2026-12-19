@@ -689,3 +689,171 @@ test_that("Qinflows_m3 is returned by RunModel_Reservoir without modelled
   # the injection is still added to the storage: V0 = 5e5 + 5e4 per step
   expect_equal(OM$Dam$Vsim, VMAX_U1 / 2 + 5e4 * seq_len(NTS_U1))
 })
+
+## ---------------------------------------------------------------------------
+## Warm-up tranche of the unoperable direct abstraction at a reservoir node
+## (issue #222, extension agreed on 2026-12-19). `OutputsModel$Qover_m3` covers
+## the run period only; the warm-up part of the same time series must be reported
+## by `OutputsModel$RunOptions$WarmUpQover_m3`, written by the reservoir itself
+## and never left as the value inherited from RunModel_Routing.
+## ---------------------------------------------------------------------------
+
+NTS_WU <- 6L
+NWU_WU <- 3L
+DATES_WU <- seq(
+  as.POSIXct("2020-01-01", tz = "UTC"),
+  by = "day",
+  length.out = NTS_WU
+)
+
+#' Reservoir `Dam` fed by the unmodelled DirectInjection node `INJ` (a positive
+#' value injects water, a negative one is a direct withdrawal) and, optionally,
+#' by the modelled upstream node `UP`, itself over-abstracted by the unmodelled
+#' `WDRUP` withdrawal. The first `NWU_WU` steps are the warm-up period, the
+#' remaining ones are the run period. No Diversion: the notified deficit is the
+#' one of the unmodelled direct abstraction only.
+getOMwarmUpU6 <- function(
+  withUP = FALSE,
+  inj = 0,
+  warmUp = TRUE,
+  nullWarmUp = FALSE
+) {
+  nodes <- data.frame(
+    id = c("DUMMY", "Dam", "INJ"),
+    down = c(NA_character_, NA_character_, "Dam"),
+    length = c(NA_real_, NA_real_, 0),
+    area = c(100, NA_real_, NA_real_),
+    model = c("RunModel_GR4J", "RunModel_Reservoir", NA_character_),
+    stringsAsFactors = FALSE
+  )
+  meteoIds <- "DUMMY"
+  Param <- list(Dam = c(VMAX_U1, 1), DUMMY = c(100, 2, 500, 0.5))
+  Qinf <- data.frame(INJ = rep(inj, NTS_WU))
+  if (withUP) {
+    nodes <- rbind(
+      nodes,
+      data.frame(
+        id = "UP",
+        down = "Dam",
+        length = 1,
+        area = 100,
+        model = "RunModel_GR4J"
+      ),
+      data.frame(
+        id = "WDRUP",
+        down = "UP",
+        length = 0,
+        area = NA_real_,
+        model = NA_character_
+      )
+    )
+    meteoIds <- c(meteoIds, "UP")
+    # a modelled node with an unmodelled upstream node is run with the
+    # propagation of upstream basins and takes an additional parameter
+    Param$UP <- c(100, 2, 500, 0.5, 1)
+    Qinf$WDRUP <- rep(-1e8, NTS_WU)
+  }
+  griwrm <- CreateGRiwrm(nodes)
+  Precip <- PotEvap <- matrix(
+    0,
+    NTS_WU,
+    length(meteoIds),
+    dimnames = list(NULL, meteoIds)
+  )
+  InputsModel <- suppressWarnings(CreateInputsModel(
+    griwrm,
+    DatesR = DATES_WU,
+    Precip = Precip,
+    PotEvap = PotEvap,
+    Qinf = Qinf,
+    Qrelease = data.frame(Dam = rep(0, NTS_WU))
+  ))
+  ipWarmUp <- if (warmUp) seq_len(NWU_WU) else 0L
+  ipRun <- if (warmUp) (NWU_WU + 1):NTS_WU else seq_len(NTS_WU)
+  RunOptions <- suppressWarnings(CreateRunOptions(
+    InputsModel,
+    IndPeriod_WarmUp = ipWarmUp,
+    IndPeriod_Run = ipRun
+  ))
+  if (nullWarmUp) {
+    # a RunOptions object without warm-up period, given as NULL instead of 0L
+    RunOptions$Dam$IndPeriod_WarmUp <- NULL
+  }
+  OM <- suppressWarnings(suppressMessages(RunModel(
+    InputsModel,
+    RunOptions = RunOptions,
+    Param = Param
+  )))
+  return(OM)
+}
+
+test_that("WarmUpQover_m3 reports the warm-up deficit of a reservoir #222", {
+  # Vmax = 1e6 m3 => V0 = 5e5 m3 at the beginning of the warm-up period and
+  # direct withdrawal of -4e5 m3 per time step (no modelled upstream inflow)
+  # warm-up step 1: 5e5 - 4e5 = 1e5 stored, no unoperable volume
+  # warm-up step 2: 1e5 - 4e5 = -3e5 => deficit of 3e5, storage emptied
+  # warm-up step 3 onwards: the whole 4e5 m3 request is unoperable
+  OM <- getOMwarmUpU6(inj = -4e5)
+  expect_false(is.null(OM$Dam$RunOptions$WarmUpQover_m3))
+  expect_equal(length(OM$Dam$RunOptions$WarmUpQover_m3), NWU_WU)
+  expect_equal(OM$Dam$RunOptions$WarmUpQover_m3, c(0, 3e5, 4e5))
+  # the run period tranche keeps the same time series on its own indices
+  expect_equal(OM$Dam$Qover_m3, rep(4e5, NTS_WU - NWU_WU))
+  # the deficit is computed over the whole period (warm-up + run)
+  expect_equal(
+    sum(OM$Dam$RunOptions$WarmUpQover_m3) + sum(OM$Dam$Qover_m3),
+    1.9e6
+  )
+})
+
+test_that("WarmUpQover_m3 is zero-filled by a reservoir without direct
+           withdrawal #222", {
+  # no unmodelled direct withdrawal: both tranches are columns of zeros produced
+  # by the reservoir model itself (not by the routing of the inflows)
+  OM <- getOMwarmUpU6(inj = 5e4)
+  expect_false(is.null(OM$Dam$RunOptions$WarmUpQover_m3))
+  expect_equal(OM$Dam$RunOptions$WarmUpQover_m3, rep(0, NWU_WU))
+  expect_equal(OM$Dam$Qover_m3, rep(0, NTS_WU - NWU_WU))
+  # the storage is never emptied, which is what the zeros mean here
+  expect_equal(
+    OM$Dam$RunOptions$WarmUpVsim,
+    VMAX_U1 / 2 + 5e4 * seq_len(NWU_WU)
+  )
+})
+
+test_that("WarmUpQover_m3 of a reservoir is not the inherited routing value
+           #222", {
+  # the modelled upstream node `UP` over-abstracts by its own unmodelled direct
+  # withdrawal: the routing of the inflows into the reservoir notifies huge
+  # over-abstractions during the warm-up period (9.1e7 and 1.1e6 m3 measured
+  # before the fix) while the reservoir itself has no unoperable abstraction
+  OM <- getOMwarmUpU6(withUP = TRUE)
+  expect_equal(length(OM$Dam$RunOptions$WarmUpQover_m3), NWU_WU)
+  expect_equal(OM$Dam$RunOptions$WarmUpQover_m3, rep(0, NWU_WU))
+  expect_equal(OM$Dam$Qover_m3, rep(0, NTS_WU - NWU_WU))
+  # the upstream node really feeds the reservoir: the routed inflows of the run
+  # period are positive and the storage grows accordingly
+  expect_gt(min(OM$Dam$Qinflows_m3), 0)
+  expect_equal(
+    OM$Dam$Vsim,
+    OM$Dam$RunOptions$WarmUpVsim[NWU_WU] + cumsum(OM$Dam$Qinflows_m3)
+  )
+})
+
+test_that("WarmUpQover_m3 is not written when there is no warm-up period #222", {
+  # IndPeriod_WarmUp = 0L: the run period starts at the first time step and the
+  # whole deficit is reported by Qover_m3 (V0 = Vmax/2 = 5e5 m3 at step 1)
+  OM <- getOMwarmUpU6(inj = -4e5, warmUp = FALSE)
+  expect_equal(OM$Dam$Qover_m3, c(0, 3e5, rep(4e5, NTS_WU - 2)))
+  expect_equal(length(OM$Dam$RunOptions$WarmUpQover_m3), 0)
+  expect_equal(length(OM$Dam$RunOptions$WarmUpVsim), 0)
+})
+
+test_that("RunModel_Reservoir handles a NULL IndPeriod_WarmUp #222", {
+  # IndPeriod_WarmUp given as NULL rather than 0L: no warm-up is simulated and
+  # nothing breaks in the writing of the warm-up tranches
+  OM <- getOMwarmUpU6(inj = -4e5, nullWarmUp = TRUE)
+  expect_equal(OM$Dam$Qover_m3, c(0, 3e5, 4e5))
+  expect_equal(length(OM$Dam$RunOptions$WarmUpQover_m3), 0)
+  expect_equal(length(OM$Dam$RunOptions$WarmUpVsim), 0)
+})
