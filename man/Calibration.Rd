@@ -34,7 +34,11 @@ Calibration(InputsModel, ...)
 observed (\code{FALSE}) flows are used for calibration. Default is \code{TRUE}}
 
 \item{forceReservoirObs}{boolean indicating if reservoir observed flows
-must be forced during the model run. Default is \code{TRUE} (See details of
+must be forced during the model run. Default is \code{TRUE} (\code{FALSE} in
+\link{RunModel.GRiwrmInputsModel}). When \code{TRUE}, the volume conservation of the
+reservoir nodes is not handled whenever the reservoir is empty or overflowing,
+so that the simulated flows correspond exactly to the flows targeted by
+\code{Qrelease} and the volume balance of the network is not closed (See details of
 \link{RunModel_Reservoir})}
 
 \item{...}{further arguments passed to \link[airGR:Calibration]{airGR::Calibration}, see details}

@@ -128,16 +128,22 @@ doSupervision <- function(supervisor, Yinit = NULL) {
 }
 
 
-initStoredOutputs <- function(x, outputVars) {
+initStoredOutputs <- function(x, outputVars, nRow) {
+  # The matrix of the downstream contributions is built on the `Qsim` item of the
+  # OutputsModel of the nodes, an item that not every node model produces: in a
+  # network made of reservoirs and unmodeled direct injections, no node returns
+  # `Qsim` and the matrix comes out empty. The number of rows of the matrices
+  # used to archive the step by step outputs is therefore taken from the run
+  # period length given by the caller, not from this matrix (#220)
   QcontribDown <- do.call(
     cbind,
-    lapply(x$OutputsModel, "[[", "Qsim")
+    lapply(x$OutputsModel, function(OM) OM$Qsim)
   )
   so <- lapply(setNames(nm = unique(unlist(outputVars))), function(ov) {
     s <- sapply(outputVars, function(y) "Qsim_m3" %in% y)
     ids <- names(s)[s]
     if (length(ids) > 0) {
-      m <- matrix(NA, nrow = nrow(QcontribDown), ncol = length(ids))
+      m <- matrix(NA, nrow = nRow, ncol = length(ids))
       colnames(m) <- ids
       return(m)
     }

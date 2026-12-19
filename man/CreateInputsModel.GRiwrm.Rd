@@ -49,7 +49,11 @@ the model and positive flows are injected to the model}
 
 \item{Qmin}{(optional) \link{matrix} or \link{data.frame} of \link{numeric} containing
 minimum flows that must be provided downstream of a node with a Diversion [m³ per
-time step]. Default is zero. Column names correspond to node IDs}
+time step]. Default is zero. Column names correspond to node IDs.
+A Diversion located on a reservoir node does not use this value: the
+volume that can be abstracted there is limited by the volume stored in
+the reservoir (See \link{RunModel_Reservoir}), so a non-zero \code{Qmin} column
+for such a node is ignored and the user is warned about it}
 
 \item{Qrelease}{(optional) \link{matrix} or \link{data.frame} of \link{numeric} containing
 targeted release flows by nodes using the \link{RunModel_Reservoir} model

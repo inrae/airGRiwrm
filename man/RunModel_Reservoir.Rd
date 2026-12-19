@@ -21,12 +21,21 @@ completed with the items:
 \item \code{Vsim}: representing the water volume time series in m3
 \item \code{Qsim_m3}: flow released by the reservoir in cubic meters by time step
 (see Details)
+\item \code{Qinflows_m3}: inflows routed to the reservoir from its modeled upstream
+nodes in cubic meters by time step. The item is present in all cases: it
+contains only zeros when all the upstream nodes are unmodeled direct injection
+nodes, as their flows are added directly to the reservoir volume (See Details)
 \item \code{Qdiv_m3}: only present in case of Diversion in the node, diverted flow in
 cubic meters per time step. The latter differs from the flows time series provided
-in argument \code{Qinf} of \link{CreateInputsModel.GRiwrm} by the limitation due to an
-empty reservoir
-\item \code{Qover_m3}: only present in case of Diversion in the node, diverted volumes
-that cannot be operated due to an empty reservoir
+in argument \code{Qinf} of \link{CreateInputsModel.GRiwrm} by the limitation due to the
+volume available in the reservoir
+\item \code{Qover_m3}: volumes of the unmodeled direct withdrawals that cannot be
+operated because the reservoir is empty (See Details). The item is present in
+all cases: it contains only zeros when the node has no unmodeled direct
+withdrawal or when they are all satisfied. It does not report the part of a
+Diversion demand that cannot be operated: this one is obtained as
+\code{(-Qinf[, id]) - Qdiv_m3}, \code{id} being the ID of the reservoir node and the
+volumes assigned in \code{Qinf} being negative for a Diversion
 }
 }
 \description{
@@ -36,12 +45,37 @@ from the \code{Qrelease} parameter of \link{CreateInputsModel.GRiwrm}.
 }
 \details{
 During calibration, the simulated flow corresponds exactly to the released
-flow in order to get downstream flows corresponding to observed flows.
+flow in order to get downstream flows corresponding to observed flows. This is
+obtained with the \code{forceReservoirObs} argument of \link{Calibration}, whose default
+is \code{TRUE} there whereas the default of the same argument of
+\link{RunModel.GRiwrmInputsModel} is \code{FALSE}. In this forced mode, the volume
+conservation of the reservoir is not handled whenever the reservoir is empty
+or overflowing: the flow targeted by \code{Qrelease} is released without being
+limited by the stored volume and the volume exceeding \code{Vmax} is not added to
+the released flow. The volume balance of the network is not closed in this
+mode: a mass balance check on the simulation results has no meaning. The flow
+diverted by a Diversion model applied in the reservoir is limited by the
+volume available in the reservoir in both modes.
 On a regular RunModel process, the simulated flow also corresponds to the
 released flow except when the reservoir is empty (release flow is limited) or
 full (release flow is completed by excess inflows).
-The same treatment is applied to diverted flows in case of Diversion model
-applied in the reservoir.
+
+The volume balance of the reservoir is applied on each time step in the
+following order:
+\enumerate{
+\item the flows routed from the modeled upstream nodes and the flows of the
+unmodeled direct injection nodes are added to the volume stored at the
+previous time step,
+\item if the resulting volume is negative, the missing volume is reported by
+\code{Qover_m3} and the stored volume is set to zero,
+\item the volume requested by a Diversion of the node is abstracted, limited by
+the volume available in the reservoir,
+\item the flow targeted by \code{Qrelease} is released, limited by the volume
+available in the reservoir except in the forced mode described above,
+\item the volume exceeding \code{Vmax} is added to the released flow, except in the
+forced mode described above (\code{forceReservoirObs = TRUE}), where no
+correction of the overflow is applied.
+}
 
 By default, the initial reservoir volume at the beginning of the warm-up period
 is equal to the half of the maximum reservoir capacity.
@@ -61,11 +95,20 @@ can be reused for starting a new simulation with the following instruction:
 
 \code{RunOptions[[id_of_the_reservoir]]$IniStates <- unlist(OutputsModel[[id_of_the_reservoir]]$StateEnd)}
 
-Direct injection nodes connected to a reservoir nodes act as water injections
+Direct injection nodes connected to a reservoir node act as water injections
 or withdrawals directly in the reservoir volume (whatever the length between
-the direct injection nodes and the reservoir node). The abstraction volumes
-that cannot be operated due to an empty reservoir are notified by the
-item \code{Qover_m3} in the returned \emph{OutputsModel} object.
+the direct injection nodes and the reservoir node). They are not routed: the
+\code{length} declared between them and the reservoir has no effect on the
+simulation (\link{CreateGRiwrm} warns about a non-zero value in this case) and
+their flows are not reported by the \code{Qinflows_m3} item. The abstraction
+volumes that cannot be operated due to an empty reservoir are notified by the
+item \code{Qover_m3} in the returned \emph{OutputsModel} object, and the same deficit
+calculated on the warm-up period by the \code{WarmUpQover_m3} item of its
+\code{RunOptions} item. This warm-up deficit is restituted as well by a supervised
+simulation of the network, in the same item (See \link{RunModel.Supervisor}). The
+part of a Diversion demand that cannot be operated is
+not notified: it is obtained as the difference between the demand assigned in
+\code{Qinf} and the \code{Qdiv_m3} item returned for the node.
 }
 \examples{
 #######################################################

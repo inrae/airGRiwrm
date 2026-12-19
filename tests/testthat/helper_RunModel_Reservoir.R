@@ -107,3 +107,59 @@ get_OM <- function(
   }
   RunModel(InputsModel, RunOptions = RunOptions, Param = Param)
 }
+
+#' Network with an unmodeled direct injection `Inj` feeding one or more
+#' reservoirs in series, drained to the gauged catchment `Gauged`, with an
+#' abstraction Diversion row on the reservoirs and/or on the `Gauged` node. Used
+#' by the tests of the ignored `length` of a direct injection (#223) and of the
+#' unused `Qmin` of a reservoir (#223)
+#' @param damIds [character] ids of the reservoirs, from upstream to downstream
+#' @param injLength [numeric] `length` declared for the `Inj` row (km)
+#' @param damDown [character] downstream node of the last reservoir (`NA` when it
+#'        is the downstream end of the network)
+#' @param toReservoir [logical] `FALSE` removes the reservoirs: the injection
+#'        then feeds the `Gauged` catchment directly
+#' @param damDiversion [logical] add a Diversion row on each reservoir
+#' @param riverDiversion [logical] add a Diversion row on the `Gauged` node
+#' @param gaugedArea [numeric] area of the `Gauged` catchment (km2)
+nodesInjToReservoir <- function(
+  damIds = "Dam",
+  injLength = 0,
+  damDown = "Gauged",
+  toReservoir = TRUE,
+  damDiversion = FALSE,
+  riverDiversion = FALSE,
+  gaugedArea = 150
+) {
+  if (!toReservoir) {
+    damIds <- character(0)
+  }
+  nDam <- length(damIds)
+  # a Diversion row shares the id of the node it abstracts from, leaves the
+  # network and has no length nor area of its own
+  divIds <- c(if (damDiversion) damIds, if (riverDiversion) "Gauged")
+  nDiv <- length(divIds)
+  data.frame(
+    id = c("Inj", damIds, "Gauged", divIds),
+    # `Inj` feeds the first reservoir, or the catchment when there is none
+    down = c(
+      if (nDam > 0) damIds else "Gauged",
+      if (nDam > 0) damDown,
+      rep(NA_character_, nDiv + 1)
+    ),
+    # a node at the downstream end of the network must have `length = NA`
+    length = c(
+      injLength,
+      rep(if (is.na(damDown)) NA_real_ else 0, nDam),
+      rep(NA_real_, nDiv + 1)
+    ),
+    area = c(rep(NA_real_, nDam + 1), gaugedArea, rep(NA_real_, nDiv)),
+    model = c(
+      NA_character_,
+      rep("RunModel_Reservoir", nDam),
+      "RunModel_GR4J",
+      rep("Diversion", nDiv)
+    ),
+    stringsAsFactors = FALSE
+  )
+}

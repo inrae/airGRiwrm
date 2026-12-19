@@ -1,3 +1,71 @@
+# airGRiwrm 0.8.2
+
+Bug fixes:
+----------
+
+* CreateInputsModel: a network without any rainfall-runoff node, e.g. a
+  reservoir supplied by unmodeled direct injections only, can be created
+  again: the time step of the model was derived from the nodes of class `GR`
+  only and the check failed when the network had none (#216).
+* RunModel_Reservoir: the volume diverted by a Diversion located on a
+  reservoir node is now limited by the volume stored in the reservoir. The
+  `Qmin` minimum flow, which is meaningless for a reservoir, is no more part
+  of this rule; the rule applied at the Diversion of a node that is not a
+  reservoir is unchanged (#217).
+* RunModel.Supervisor: the Diversion post-process is no more applied to a
+  reservoir node in the step by step simulation: `RunModel_Reservoir` has
+  already abstracted the diverted volume and reapplying the river rule set
+  `Qdiv_m3` to zero and `Qsim` to `NaN` (#220).
+* RunModel.Supervisor: the warm-up period items written by the model of a
+  node (`WarmUpVsim`, `WarmUpQover_m3` and `WarmUpQdiv_m3`) are now returned
+  in the `RunOptions` item of its *OutputsModel*, with the same names and
+  values as in the simulation without a supervisor (#220).
+* RunModel.Supervisor: the matrices that archive the step by step outputs are
+  no more sized from a `Qsim` item that no model of a network made of
+  reservoirs and unmodeled direct injections produces, and an output item
+  that is not produced by the model of a node is skipped instead of raising
+  "number of items to replace is not a multiple of replacement length". The
+  `Qinflows_m3` item is now returned by a reservoir node even when it has no
+  modeled upstream node (#220).
+
+Changes:
+--------
+
+* CreateGRiwrm: a warning is emitted when the `length` declared for an
+  unmodeled node (`model = NA`) whose downstream node is a reservoir is not
+  zero: this distance has no effect, the flows of the node are added directly
+  to the reservoir storage without routing (#223).
+* CreateInputsModel: a warning is emitted when a non-zero `Qmin` column is
+  provided for a reservoir node: this minimum flow is not used by a Diversion
+  located on such a node, where the abstractable volume is limited by the
+  stored volume (#223).
+
+Documentation:
+--------------
+
+* RunModel_Reservoir: the `Qover_m3` item is described as the deficit of the
+  unmodeled direct withdrawals, zero when the node has none or when they are
+  satisfied, and no more as the unmet part of a Diversion demand: the latter
+  is obtained by the user as `(-Qinf[, id]) - Qdiv_m3`. The `Qinflows_m3`
+  item, the order in which the volume balance of the reservoir is applied,
+  and the absence of routing of the unmodeled upstream nodes of a reservoir
+  are documented (#218).
+* RunModel.GRiwrmInputsModel: the documented default value of
+  `forceReservoirObs` is corrected to `FALSE` (`TRUE` is the default of
+  `Calibration`), and the mode is described in the details of
+  `RunModel_Reservoir`: the volume conservation of the reservoir is not
+  handled when the reservoir is empty or overflowing, so the volume balance
+  of the network is not closed, while a diverted flow remains limited by the
+  volume available in the reservoir (#219).
+
+Internal changes:
+-----------------
+
+* RunModel_Reservoir: `Qover_m3` and `RunOptions$WarmUpQover_m3` are written
+  once, with the deficit calculated by the reservoir model itself on the whole
+  simulated period; the value inherited from the routing of the inflows by
+  `RunModel_Routing` is never the returned one (#222).
+
 # airGRiwrm 0.8.1
 
 Breaking changes:

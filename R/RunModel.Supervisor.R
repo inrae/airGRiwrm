@@ -21,7 +21,24 @@
 #' matrix with one column by controlled and/or measured variable `Y` for this
 #' controller and one row by supervision time step (See [CreateSupervisor]).
 #'
-#' @return \emph{GRiwrmOutputsModel} object which is a list of \emph{OutputsModel} objects (See [airGR::RunModel]) for each node of the semi-distributed model
+#' The warm-up period defined in `RunOptions` is not simulated inside the step by
+#' step supervision loop: it is simulated in a pass preceding the loop, without
+#' any supervision. The items of this period that are written by the model of a
+#' node are returned in the `RunOptions` item of its *OutputsModel* with the same
+#' values as in the object returned by [RunModel.GRiwrmInputsModel], and with the
+#' same item names for the nodes whose model writes them. The supervision
+#' additionally derives from the archived series a `Qsim` flow and a
+#' `WarmUpQsim` tranche for a routed node whose own model does not write them,
+#' i.e. a reservoir fed by a modeled upstream node (See the Details of
+#' [RunModel_Reservoir] and the return value of [RunModel.InputsModel] for the
+#' items written by each model).
+#'
+#' @return \emph{GRiwrmOutputsModel} object which is a list of \emph{OutputsModel} objects (See [airGR::RunModel]) for each node of the semi-distributed model.
+#' The `RunOptions` item of each node *OutputsModel* contains the items of its
+#' warm-up period: `WarmUpQsim_m3` for every node, `WarmUpQsim` for the nodes
+#' with a catchment area, and the items written by the model of the node itself,
+#' `WarmUpVsim` and `WarmUpQover_m3` for a reservoir node, `WarmUpQover_m3` for
+#' another routed node and `WarmUpQdiv_m3` for a node with a Diversion
 #' @export
 #'
 #' @example man-examples/RunModel.Supervisor.R
@@ -97,11 +114,24 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
 
   SD_Ids <- setNames(nm = getSD_Ids(x$InputsModel, add_diversions = TRUE))
 
+  # Items of outputVars that are actually produced by the model of each node
+  # during the step by step simulation (see the storing loop). Not every model
+  # produces every item archived here, e.g. a reservoir node without modeled
+  # upstream node returns no Qinflows_m3 (#220)
+  producedVars <- setNames(
+    rep(list(character(0)), length(SD_Ids)),
+    SD_Ids
+  )
+
   # Set Outputs to archive for final restitution
   outputVars <- lapply(SD_Ids, function(id) {
-    ov <- c("Qsim_m3", "Qover_m3")
+    # QsimDown is archived for every SD node, not only GR ones: the model of a
+    # routed node, including a reservoir with a modeled upstream node, returns
+    # this item for the whole period in the plain path, whereas the step by step
+    # run leaves on it the value of the last time step only (#220)
+    ov <- c("Qsim_m3", "Qover_m3", "QsimDown")
     if (inherits(x$InputsModel[[id]], "GR")) {
-      ov <- c(ov, "Qsim", "QsimDown")
+      ov <- c(ov, "Qsim")
     }
     if (x$InputsModel[[id]]$hasDiversion) {
       ov <- c(ov, "Qdiv_m3")
@@ -133,7 +163,11 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
   }
 
   # Store OutputsModel for step by step simulation
-  x$storedOutputs <- initStoredOutputs(x, outputVars)
+  x$storedOutputs <- initStoredOutputs(
+    x,
+    outputVars,
+    nRow = length(IndPeriod_Run)
+  )
 
   message("Processing: 0%", appendLF = FALSE)
   iProgressSteps <- round(length(lSuperTS) * seq(0.1, 0.9, 0.1))
@@ -188,8 +222,15 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
           )
         )
       }
-      if (x$InputsModel[[id]]$hasDiversion) {
-        # Compute diverted and simulated flows on Diversion nodes
+      if (
+        x$InputsModel[[id]]$hasDiversion &&
+          !x$InputsModel[[id]]$isReservoir
+      ) {
+        # Compute diverted and simulated flows on Diversion nodes. The guard on
+        # isReservoir is the one of RunModel.InputsModel: RunModel_Reservoir has
+        # already abstracted the diverted volume from the storage, reapplying the
+        # river rule of RunModel_Diversion to the released flow would discard it
+        # (#220)
         x$OutputsModel[[id]] <-
           RunModel_Diversion(
             x$InputsModel[[id]],
@@ -198,11 +239,19 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
           )
       }
       # Storing Qsim_m3 and Qdiv_m3 data.frames
+      stored <- character(0)
       for (outputVar in outputVars[[id]]) {
-        x$storedOutputs[[outputVar]][x$idx.output, id] <- x$OutputsModel[[id]][[
-          outputVar
-        ]]
+        outputItem <- x$OutputsModel[[id]][[outputVar]]
+        if (is.null(outputItem)) {
+          # The model of the node does not produce this item: skipping it is
+          # safer than failing here with "number of items to replace is not a
+          # multiple of replacement length" (#220)
+          next
+        }
+        x$storedOutputs[[outputVar]][x$idx.output, id] <- outputItem
+        stored <- c(stored, outputVar)
       }
+      producedVars[[id]] <- union(producedVars[[id]], stored)
       # Routing Qsim_m3 and Qdiv_m3 to Qupstream of downstream nodes
       updateQupstream.Supervisor(x, id, iTS)
     }
@@ -228,8 +277,10 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
       # Add missing DatesR for non GR models
       x$OutputsModel[[id]]$DatesR <- x$InputsModel[[1]]$DatesR[IndPeriod_Run]
     }
-    # Copy stored outputs for the whole time series
-    for (outputVar in outputVars[[id]]) {
+    # Copy stored outputs for the whole time series, restricted to the items the
+    # model of the node has produced so that an item that is not produced by the
+    # model is not restituted as an all-NA series (#220)
+    for (outputVar in intersect(outputVars[[id]], producedVars[[id]])) {
       x$OutputsModel[[id]][[outputVar]] <- x$storedOutputs[[outputVar]][, id]
     }
     if (sum(x$InputsModel[[id]]$BasinAreas, na.rm = TRUE) > 0) {
@@ -242,6 +293,24 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
         1e3
     }
     x$OutputsModel[[id]]$RunOptions$WarmUpQsim_m3 <- OM_WarmUp[[id]]$Qsim_m3
+    # Warm-up items written by the model of the node (See the return value of
+    # this function for the items that each model writes): the warm-up pass being
+    # run with IndPeriod_WarmUp set to zero, its tranche is the run period of
+    # OM_WarmUp. They are restituted with the item names of the plain path,
+    # "WarmUp" followed by the name of the run-period item (#220)
+    warmUpVars <- character(0)
+    if (x$InputsModel[[id]]$isReservoir) {
+      warmUpVars <- c(warmUpVars, "Vsim", "Qover_m3")
+    } else if (!inherits(x$InputsModel[[id]], "GR")) {
+      warmUpVars <- c(warmUpVars, "Qover_m3")
+    }
+    if (x$InputsModel[[id]]$hasDiversion) {
+      warmUpVars <- c(warmUpVars, "Qdiv_m3")
+    }
+    for (warmUpVar in intersect(warmUpVars, names(OM_WarmUp[[id]]))) {
+      x$OutputsModel[[id]]$RunOptions[[paste0("WarmUp", warmUpVar)]] <-
+        OM_WarmUp[[id]][[warmUpVar]]
+    }
     x$OutputsModel[[id]]$RunOptions$Param <- Param[[id]]
   }
 

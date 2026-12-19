@@ -17,7 +17,11 @@
 #' @param Qobs (deprecated) use `Qinf` instead
 #' @param Qmin (optional) [matrix] or [data.frame] of [numeric] containing
 #'        minimum flows that must be provided downstream of a node with a Diversion \[m³ per
-#'        time step\]. Default is zero. Column names correspond to node IDs
+#'        time step\]. Default is zero. Column names correspond to node IDs.
+#'        A Diversion located on a reservoir node does not use this value: the
+#'        volume that can be abstracted there is limited by the volume stored in
+#'        the reservoir (See [RunModel_Reservoir]), so a non-zero `Qmin` column
+#'        for such a node is ignored and the user is warned about it
 #' @param Qrelease (optional) [matrix] or [data.frame] of [numeric] containing
 #'        targeted release flows by nodes using the [RunModel_Reservoir] model
 #'        \[m³ per time step\]. Column names correspond to node IDs
@@ -235,6 +239,7 @@ CreateInputsModel.GRiwrm <- function(
       Qmin <- Qmin0
     }
   }
+  checkQminReservoir(x, Qmin)
 
   InputsModel <- CreateEmptyGRiwrmInputsModel(x)
 
@@ -264,6 +269,45 @@ CreateInputsModel.GRiwrm <- function(
   }
   attr(InputsModel, "TimeStep") <- getModelTimeStep(InputsModel)
   return(InputsModel)
+}
+
+
+#' Warn about the `Qmin` values that are ignored by reservoir nodes
+#'
+#' The volume that can be abstracted by a Diversion located on a reservoir node
+#' is limited by the volume stored in the reservoir: `Qmin` is not part of this
+#' rule since #217 (see [RunModel_Reservoir]), whereas it is still used by the
+#' rule applied at the Diversion of a node that is not a reservoir (the internal
+#' `calc_Qdiv` function). A non-zero `Qmin` column for a reservoir node is
+#' therefore ignored and the user is warned about it (#223).
+#'
+#' @param griwrm A [GRiwrm][CreateGRiwrm] object describing the network
+#' @param Qmin [matrix] or [data.frame] the `Qmin` argument of
+#'        [CreateInputsModel.GRiwrm] (one column per node id)
+#'
+#' @return `NULL`, invisibly. The function is called for its warning side effect.
+#' @noRd
+checkQminReservoir <- function(griwrm, Qmin) {
+  if (is.null(Qmin)) {
+    return(invisible(NULL))
+  }
+  Qmin <- as.matrix(Qmin)
+  if (is.null(colnames(Qmin))) {
+    return(invisible(NULL))
+  }
+  reservoirIds <- getReservoirIds(griwrm)
+  warnedIds <- intersect(colnames(Qmin), reservoirIds)
+  for (id in warnedIds) {
+    if (any(Qmin[, id] != 0, na.rm = TRUE)) {
+      warning(
+        "Qmin is not used by node ",
+        id,
+        ": it is a reservoir node, so the abstractable volume is limited by ",
+        "the stored volume (no minimum flow)."
+      )
+    }
+  }
+  return(invisible(NULL))
 }
 
 
@@ -697,8 +741,9 @@ getNodeLocalArea <- function(id, griwrm) {
   if (length(UpstreamNodeRows) == 0) {
     return(total)
   }
-  total - sum(
-    sapply(UpstreamNodeRows, getNodeBasinArea, griwrm = griwrm),
-    na.rm = TRUE
-  )
+  total -
+    sum(
+      sapply(UpstreamNodeRows, getNodeBasinArea, griwrm = griwrm),
+      na.rm = TRUE
+    )
 }
