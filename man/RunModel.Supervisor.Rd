@@ -45,9 +45,13 @@ The warm-up period defined in \code{RunOptions} is not simulated inside the step
 step supervision loop: it is simulated in a pass preceding the loop, without
 any supervision. The items of this period that are written by the model of a
 node are returned in the \code{RunOptions} item of its \emph{OutputsModel} with the same
-item names and the same values as in the object returned by
-\link{RunModel.GRiwrmInputsModel} (See the Details of \link{RunModel_Reservoir} and the
-return value of \link{RunModel.InputsModel} for the items written by each model).
+values as in the object returned by \link{RunModel.GRiwrmInputsModel}, and with the
+same item names for the nodes whose model writes them. The supervision
+additionally derives from the archived series a \code{Qsim} flow and a
+\code{WarmUpQsim} tranche for a routed node whose own model does not write them,
+i.e. a reservoir fed by a modeled upstream node (See the Details of
+\link{RunModel_Reservoir} and the return value of \link{RunModel.InputsModel} for the
+items written by each model).
 }
 \examples{
 ###############################################################################

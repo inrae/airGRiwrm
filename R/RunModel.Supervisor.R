@@ -25,9 +25,13 @@
 #' step supervision loop: it is simulated in a pass preceding the loop, without
 #' any supervision. The items of this period that are written by the model of a
 #' node are returned in the `RunOptions` item of its *OutputsModel* with the same
-#' item names and the same values as in the object returned by
-#' [RunModel.GRiwrmInputsModel] (See the Details of [RunModel_Reservoir] and the
-#' return value of [RunModel.InputsModel] for the items written by each model).
+#' values as in the object returned by [RunModel.GRiwrmInputsModel], and with the
+#' same item names for the nodes whose model writes them. The supervision
+#' additionally derives from the archived series a `Qsim` flow and a
+#' `WarmUpQsim` tranche for a routed node whose own model does not write them,
+#' i.e. a reservoir fed by a modeled upstream node (See the Details of
+#' [RunModel_Reservoir] and the return value of [RunModel.InputsModel] for the
+#' items written by each model).
 #'
 #' @return \emph{GRiwrmOutputsModel} object which is a list of \emph{OutputsModel} objects (See [airGR::RunModel]) for each node of the semi-distributed model.
 #' The `RunOptions` item of each node *OutputsModel* contains the items of its
@@ -289,17 +293,11 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
         1e3
     }
     x$OutputsModel[[id]]$RunOptions$WarmUpQsim_m3 <- OM_WarmUp[[id]]$Qsim_m3
-    # Warm-up items produced by the model of the node: the warm-up pass is run
-    # with IndPeriod_WarmUp set to zero, so the warm-up tranche of the network is
-    # available as the run period of OM_WarmUp. It is restituted here with the
-    # item names used by the plain path (RunModel.GRiwrmInputsModel), i.e.
-    # "WarmUp" followed by the name of the run-period item (#220). The items are
-    # the ones written by the model of the node itself:
-    # - RunModel_Reservoir writes WarmUpVsim and WarmUpQover_m3 (and WarmUpQdiv_m3
-    #   on a node with a Diversion),
-    # - RunModel_Routing writes WarmUpQover_m3 for a routed node, whereas a GR
-    #   node model does not,
-    # - RunModel_Diversion writes WarmUpQdiv_m3 on a node with a Diversion
+    # Warm-up items written by the model of the node (See the return value of
+    # this function for the items that each model writes): the warm-up pass being
+    # run with IndPeriod_WarmUp set to zero, its tranche is the run period of
+    # OM_WarmUp. They are restituted with the item names of the plain path,
+    # "WarmUp" followed by the name of the run-period item (#220)
     warmUpVars <- character(0)
     if (x$InputsModel[[id]]$isReservoir) {
       warmUpVars <- c(warmUpVars, "Vsim", "Qover_m3")

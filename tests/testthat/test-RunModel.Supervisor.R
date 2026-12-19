@@ -460,10 +460,11 @@ comparePaths <- function(
   items <- match.arg(items)
   expect_equal(names(omSup), names(omPlain))
   for (id in names(omPlain)) {
-    # every item of the plain path is restituted. A routed node that has no
-    # runoff model of its own additionally gets a `Qsim` item in the supervised
-    # path, derived from the archived series: a pre-existing difference out of
-    # the scope of #220, hence the allowance for such a node
+    # every item of the plain path is restituted. The supervision additionally
+    # derives a `Qsim` flow from the archived series for a routed node whose own
+    # model does not write that item, i.e. a reservoir fed by a modeled upstream
+    # node: a pre-existing difference out of the scope of #220, hence the
+    # allowance for such a node
     expect_equal(
       setdiff(names(omPlain[[id]]), names(omSup[[id]])),
       character(0),
