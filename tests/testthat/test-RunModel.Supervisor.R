@@ -205,6 +205,248 @@ test_that("RunModel.Supervisor should be able to run without warm-up period", {
   })
 })
 
+# #220: the network of the ticket MRE: a reservoir node (BPV) fed by unmodelled
+# direct injections and carrying a Diversion row, plus one GR4J node so that the
+# supervisor has a node with a Qsim to store.
+# Analytic expectations (daily step, no warm-up, V0 = Vmax/2):
+#   Vsim    = 1118643/2 + 400000 - 110000 - 290000 = 559321.5 at every step
+#   Qdiv_m3 = 290000 (the demand) and Qsim_m3 = 0 (Qrelease = 0)
+setupReservoirDiversion <- function(divOutlet = NA) {
+  nTS <- 10L
+  datesR <- seq(
+    as.POSIXct("2020-01-01", tz = "UTC"),
+    by = "day",
+    length.out = nTS
+  )
+  nodesR <- data.frame(
+    id = c("INJ", "CONS", "BPV", "BPV", "DUMMY"),
+    down = c("BPV", "BPV", NA, divOutlet, NA),
+    # a Diversion row with a defined downstream node requires a length, zero so
+    # that the diverted volume reaches the receiving node at the same time step,
+    # and NA when the diverted volume leaves the network
+    length = c(0, 0, NA, if (is.na(divOutlet)) NA else 0, NA),
+    area = c(NA_real_, NA_real_, NA_real_, NA_real_, 100),
+    model = c(NA, NA, "RunModel_Reservoir", "Diversion", "RunModel_GR4J"),
+    stringsAsFactors = FALSE
+  )
+  if (!is.na(divOutlet)) {
+    nodesR <- rbind(
+      nodesR,
+      data.frame(
+        id = divOutlet,
+        down = NA,
+        length = NA,
+        area = NA,
+        model = "RunModel_Reservoir",
+        stringsAsFactors = FALSE
+      )
+    )
+  }
+  griwrmR <- CreateGRiwrm(nodesR)
+  Precip <- PotEvap <- matrix(0, nTS, 1, dimnames = list(NULL, "DUMMY"))
+  Qrelease <- data.frame(BPV = rep(0, nTS))
+  if (!is.na(divOutlet)) {
+    # NA release: the receiving reservoir works in pass-through mode
+    Qrelease[[divOutlet]] <- rep(NA_real_, nTS)
+  }
+  inputsR <- suppressWarnings(
+    CreateInputsModel(
+      griwrmR,
+      DatesR = datesR,
+      Precip = Precip,
+      PotEvap = PotEvap,
+      Qinf = data.frame(
+        INJ = rep(400000, nTS),
+        CONS = rep(-110000, nTS),
+        BPV = rep(-290000, nTS)
+      ),
+      Qrelease = Qrelease
+    )
+  )
+  # no warm-up period, as in the MRE of the ticket: the warnings of airGR about
+  # the default states initialisation are not what is under test here
+  runOptionsR <- suppressWarnings(
+    CreateRunOptions(
+      inputsR,
+      IndPeriod_Run = seq_len(nTS)
+    )
+  )
+  paramR <- list(
+    BPV = c(1118643, 1),
+    DUMMY = c(100, 2, 500, 0.5)
+  )
+  if (!is.na(divOutlet)) {
+    paramR[[divOutlet]] <- c(1e7, 1)
+  }
+  return(list(
+    griwrm = griwrmR,
+    InputsModel = inputsR,
+    RunOptions = runOptionsR,
+    Param = paramR,
+    nTS = nTS
+  ))
+}
+
+runQuiet <- function(expr) {
+  suppressWarnings(suppressMessages(expr))
+}
+
+# names of the numeric items of an OutputsModel for which predicate is TRUE
+itemNamesWhere <- function(OM, pred) {
+  names(OM)[vapply(OM, pred, logical(1))]
+}
+
+test_that("RunModel.Supervisor does not apply the Diversion post-process to a reservoir node", {
+  e <- setupReservoirDiversion()
+  OM_Plain <- runQuiet(
+    RunModel(
+      e$InputsModel,
+      RunOptions = e$RunOptions,
+      Param = e$Param
+    )
+  )
+  sv <- CreateSupervisor(e$InputsModel)
+  OM_Supervisor <- runQuiet(
+    RunModel(
+      sv,
+      RunOptions = e$RunOptions,
+      Param = e$Param
+    )
+  )
+  # the abstraction realised by RunModel_Reservoir is kept, not recomputed from
+  # the released flow by the river rule of RunModel_Diversion
+  expect_equal(OM_Supervisor[["BPV"]]$Qdiv_m3, rep(290000, e$nTS))
+  expect_equal(OM_Supervisor[["BPV"]]$Vsim, rep(559321.5, e$nTS))
+  expect_equal(OM_Supervisor[["BPV"]]$Qsim_m3, rep(0, e$nTS))
+  # the supervised outputs of the reservoir node are the ones of the plain path
+  expect_equal(
+    sort(names(OM_Supervisor[["BPV"]])),
+    sort(names(OM_Plain[["BPV"]]))
+  )
+  lapply(
+    setdiff(names(OM_Supervisor[["BPV"]]), c("RunOptions", "StateEnd")),
+    function(nm) {
+      expect_equal(
+        OM_Supervisor[["BPV"]][[nm]],
+        OM_Plain[["BPV"]][[nm]],
+        info = nm
+      )
+    }
+  )
+  # the Diversion post-process used to write Qsim_m3 / sum(BasinAreas) = NaN
+  nanItems <- itemNamesWhere(
+    OM_Supervisor[["BPV"]],
+    function(v) is.numeric(v) && any(is.nan(v))
+  )
+  expect_equal(nanItems, character(0))
+})
+
+test_that("RunModel.Supervisor with a controller on the Qdiv of a reservoir node
+           realises the demanded abstraction", {
+  e <- setupReservoirDiversion()
+  OM_Plain <- runQuiet(
+    RunModel(
+      e$InputsModel,
+      RunOptions = e$RunOptions,
+      Param = e$Param
+    )
+  )
+  sv <- CreateSupervisor(e$InputsModel)
+  # the sign convention of a Qdiv controller is the one of a DirectInjection:
+  # a negative U abstracts water (see setDataToLocation)
+  invisible(
+    CreateController(
+      sv,
+      ctrl.id = "alimStock",
+      Y = "BPV$Vsim",
+      U = "BPV$Qdiv",
+      FUN = function(y) {
+        rep(-290000, length(y))
+      }
+    )
+  )
+  OM_Supervisor <- runQuiet(
+    RunModel(
+      sv,
+      RunOptions = e$RunOptions,
+      Param = e$Param
+    )
+  )
+  expect_equal(OM_Supervisor[["BPV"]]$Qdiv_m3, rep(290000, e$nTS))
+  expect_equal(OM_Supervisor[["BPV"]]$Vsim, rep(559321.5, e$nTS))
+  expect_equal(
+    OM_Supervisor[["BPV"]]$Qdiv_m3,
+    OM_Plain[["BPV"]]$Qdiv_m3
+  )
+  expect_equal(OM_Supervisor[["BPV"]]$Vsim, OM_Plain[["BPV"]]$Vsim)
+})
+
+test_that("RunModel.Supervisor propagates the volume diverted by a reservoir node
+           to the outlet of its diversion", {
+  e <- setupReservoirDiversion(divOutlet = "LAKE")
+  OM_Plain <- runQuiet(
+    RunModel(
+      e$InputsModel,
+      RunOptions = e$RunOptions,
+      Param = e$Param
+    )
+  )
+  sv <- CreateSupervisor(e$InputsModel)
+  OM_Supervisor <- runQuiet(
+    RunModel(
+      sv,
+      RunOptions = e$RunOptions,
+      Param = e$Param
+    )
+  )
+  # the receiving node gets the abstraction realised by RunModel_Reservoir, not
+  # the one recomputed from the released flow
+  expect_equal(OM_Supervisor[["LAKE"]]$Qinflows_m3, rep(290000, e$nTS))
+  expect_equal(
+    OM_Supervisor[["LAKE"]]$Qinflows_m3,
+    OM_Plain[["LAKE"]]$Qinflows_m3
+  )
+  expect_equal(
+    sum(OM_Supervisor[["LAKE"]]$Qinflows_m3),
+    sum(OM_Supervisor[["BPV"]]$Qdiv_m3)
+  )
+})
+
+test_that("RunModel.Supervisor archives the outputs of a reservoir that has no modelled upstream", {
+  # the configuration that used to fail with
+  # "number of items to replace is not a multiple of replacement length": the
+  # reservoir is fed only by unmodelled direct injections, so the model of the
+  # node has no routed inflow to return for the archived Qinflows_m3 item
+  e <- setupReservoirDiversion()
+  sv <- CreateSupervisor(e$InputsModel)
+  errorMessage <- tryCatch(
+    {
+      OM_Supervisor <- runQuiet(
+        RunModel(
+          sv,
+          RunOptions = e$RunOptions,
+          Param = e$Param
+        )
+      )
+      NULL
+    },
+    error = function(e) {
+      conditionMessage(e)
+    }
+  )
+  expect_null(
+    errorMessage,
+    info = paste("supervised run failed:", errorMessage)
+  )
+  # an item that is not produced by the model is not archived, and is not
+  # restituted as an all-NA series either
+  archivedNA <- itemNamesWhere(
+    OM_Supervisor[["BPV"]],
+    function(v) is.numeric(v) && all(is.na(v))
+  )
+  expect_equal(archivedNA, character(0))
+})
+
 test_that("RunModel.Supervisor should be able to run with Yinit", {
   sv <- CreateSupervisor(InputsModel)
   CreateController(

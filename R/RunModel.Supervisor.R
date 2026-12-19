@@ -97,6 +97,15 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
 
   SD_Ids <- setNames(nm = getSD_Ids(x$InputsModel, add_diversions = TRUE))
 
+  # Items of outputVars that are actually produced by the model of each node
+  # during the step by step simulation (see the storing loop). Not every model
+  # produces every item archived here, e.g. a reservoir node without modelled
+  # upstream node returns no Qinflows_m3 (#220)
+  producedVars <- setNames(
+    rep(list(character(0)), length(SD_Ids)),
+    SD_Ids
+  )
+
   # Set Outputs to archive for final restitution
   outputVars <- lapply(SD_Ids, function(id) {
     ov <- c("Qsim_m3", "Qover_m3")
@@ -188,8 +197,15 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
           )
         )
       }
-      if (x$InputsModel[[id]]$hasDiversion) {
-        # Compute diverted and simulated flows on Diversion nodes
+      if (
+        x$InputsModel[[id]]$hasDiversion &&
+          !x$InputsModel[[id]]$isReservoir
+      ) {
+        # Compute diverted and simulated flows on Diversion nodes. The guard on
+        # isReservoir is the one of RunModel.InputsModel: RunModel_Reservoir has
+        # already abstracted the diverted volume from the storage, reapplying the
+        # river rule of RunModel_Diversion to the released flow would discard it
+        # (#220)
         x$OutputsModel[[id]] <-
           RunModel_Diversion(
             x$InputsModel[[id]],
@@ -199,9 +215,17 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
       }
       # Storing Qsim_m3 and Qdiv_m3 data.frames
       for (outputVar in outputVars[[id]]) {
-        x$storedOutputs[[outputVar]][x$idx.output, id] <- x$OutputsModel[[id]][[
-          outputVar
-        ]]
+        outputItem <- x$OutputsModel[[id]][[outputVar]]
+        if (is.null(outputItem)) {
+          # The model of the node does not produce this item: skipping it is
+          # safer than failing here with "number of items to replace is not a
+          # multiple of replacement length" (#220)
+          next
+        }
+        x$storedOutputs[[outputVar]][x$idx.output, id] <- outputItem
+        if (!outputVar %in% producedVars[[id]]) {
+          producedVars[[id]] <- c(producedVars[[id]], outputVar)
+        }
       }
       # Routing Qsim_m3 and Qdiv_m3 to Qupstream of downstream nodes
       updateQupstream.Supervisor(x, id, iTS)
@@ -228,8 +252,10 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
       # Add missing DatesR for non GR models
       x$OutputsModel[[id]]$DatesR <- x$InputsModel[[1]]$DatesR[IndPeriod_Run]
     }
-    # Copy stored outputs for the whole time series
-    for (outputVar in outputVars[[id]]) {
+    # Copy stored outputs for the whole time series, restricted to the items the
+    # model of the node has produced so that an item that is not produced by the
+    # model is not restituted as an all-NA series (#220)
+    for (outputVar in intersect(outputVars[[id]], producedVars[[id]])) {
       x$OutputsModel[[id]][[outputVar]] <- x$storedOutputs[[outputVar]][, id]
     }
     if (sum(x$InputsModel[[id]]$BasinAreas, na.rm = TRUE) > 0) {
