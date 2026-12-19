@@ -1,5 +1,6 @@
 # Warning about the ignored `length` of a direct injection node whose downstream
-# node is a reservoir (#223)
+# node is a reservoir (#223). The networks used here are built by the shared
+# helper `nodesInjToReservoir` (tests/testthat/helper_RunModel_Reservoir.R).
 
 # Expected message, anchored so that the test checks the whole message text
 msgLengthIgnored <- function(id, down) {
@@ -13,51 +14,29 @@ msgLengthIgnored <- function(id, down) {
   )
 }
 
-# Direct injection (model = NA) into a reservoir, hydraulic distance `len`
-nodesInjectionToReservoir <- function(len) {
-  data.frame(
-    id = c("DI", "Dam", "Gauged"),
-    down = c("Dam", "Gauged", NA),
-    length = c(len, 0, NA),
-    area = c(NA_real_, NA_real_, 150),
-    model = c(NA, "RunModel_Reservoir", "RunModel_GR4J"),
-    stringsAsFactors = FALSE
-  )
-}
-
 test_that("warning when a direct injection into a reservoir has a length #223", {
   expect_warning(
-    CreateGRiwrm(nodesInjectionToReservoir(300)),
-    regexp = msgLengthIgnored("DI", "Dam")
-  )
-})
-
-test_that("warning is also emitted for a withdrawal into a reservoir #223", {
-  nodes <- nodesInjectionToReservoir(12.5)
-  expect_warning(
-    CreateGRiwrm(nodes),
-    regexp = msgLengthIgnored("DI", "Dam")
+    CreateGRiwrm(nodesInjToReservoir(injLength = 300)),
+    regexp = msgLengthIgnored("Inj", "Dam")
   )
 })
 
 test_that("no warning when the length of a direct injection is 0 #223", {
-  expect_warning(
-    CreateGRiwrm(nodesInjectionToReservoir(0)),
-    regexp = NA
-  )
+  expect_warning(CreateGRiwrm(nodesInjToReservoir()), regexp = NA)
 })
 
 test_that("no warning when the downstream node is not a reservoir #223", {
   # Direct injection routed to a catchment: the length is used by RunModel_Lag
-  nodes <- data.frame(
-    id = c("Reservoir", "GaugingDown"),
-    down = c("GaugingDown", NA),
-    length = c(150, NA),
-    area = c(NA_real_, 360),
-    model = c(NA, "RunModel_GR4J"),
-    stringsAsFactors = FALSE
+  expect_warning(
+    CreateGRiwrm(
+      nodesInjToReservoir(
+        injLength = 150,
+        toReservoir = FALSE,
+        gaugedArea = 360
+      )
+    ),
+    regexp = NA
   )
-  expect_warning(CreateGRiwrm(nodes), regexp = NA)
 })
 
 test_that("no warning for a modeled node upstream of a reservoir #223", {
@@ -91,47 +70,28 @@ test_that("no warning for a Diversion into a reservoir #223", {
 })
 
 test_that("the warning is a warning only: the network is still built #223", {
-  g <- suppressWarnings(CreateGRiwrm(nodesInjectionToReservoir(300)))
+  g <- suppressWarnings(CreateGRiwrm(nodesInjToReservoir(injLength = 300)))
   expect_s3_class(g, "GRiwrm")
   # The declared length is kept in the description, it is only ignored at RunModel
-  expect_equal(g$length[g$id == "DI"], 300)
+  expect_equal(g$length[g$id == "Inj"], 300)
 })
 
-#' Networks used for measuring the effect of the declared `length` of a direct
-#' injection node: the same pulse of 1e6 m3 injected at the third time step, with
-#' a declared hydraulic distance of `len` km (unit of the `length` column).
-#' The injection feeds either a reservoir (`model = "RunModel_Reservoir"`,
-#' Vmax = 1e9 and Qrelease = 0, so that the stored volume starts at Vmax/2 = 5e8
-#' and keeps everything it receives) or a GR4J node. The celerity of the routing
-#' at the GR4J node is the first parameter (100 m/s here), which gives a
-#' propagation time of 300 km / 100 m/s = 0.0347 time step at `length` = 300.
-networkInjectionTo <- function(which, len) {
-  if (which == "reservoir") {
-    nodes <- data.frame(
-      id = c("DI", "Dam", "OUT"),
-      down = c("Dam", NA, NA),
-      length = c(len, NA, NA),
-      area = c(NA_real_, NA_real_, 100),
-      model = c(NA, "RunModel_Reservoir", "RunModel_GR4J"),
-      stringsAsFactors = FALSE
-    )
-  } else {
-    nodes <- data.frame(
-      id = c("DI", "OUT"),
-      down = c("OUT", NA),
-      length = c(len, NA),
-      area = c(NA_real_, 100),
-      model = c(NA, "RunModel_GR4J"),
-      stringsAsFactors = FALSE
-    )
-  }
-  return(nodes)
-}
+test_that("an undefined length into a reservoir is still an error #223", {
+  # The length of a direct injection into a reservoir is ignored by the
+  # simulation, but a node with a defined downstream node must still declare one
+  expect_error(
+    CreateGRiwrm(nodesInjToReservoir(injLength = NA_real_)),
+    regexp = "must have a numeric `length`"
+  )
+})
 
-# Time series of the response to `pulse` in m3: the deviation of the volume
-# stored in the reservoir, or the contribution of the injection to the flow
-# simulated at the GR4J node (the response of the same network with a null
-# injection is subtracted, the GR4J model having a non-zero base flow)
+#' Time series of the response to `pulse` in m3: the deviation of the volume
+#' stored in the reservoir, or the contribution of the injection to the flow
+#' simulated at the GR4J node (the response of the same network with a null
+#' injection is subtracted, the GR4J model having a non-zero base flow). The
+#' injection is declared at a hydraulic distance of `len` km (unit of the
+#' `length` column); the reservoir has Vmax = 1e9 and Qrelease = 0, so that the
+#' stored volume starts at Vmax/2 = 5e8 and keeps everything it receives.
 responseToInjection <- function(which, len, pulse) {
   nTS <- length(pulse)
   datesR <- seq(
@@ -139,30 +99,39 @@ responseToInjection <- function(which, len, pulse) {
     by = "day",
     length.out = nTS
   )
-  g <- suppressWarnings(CreateGRiwrm(networkInjectionTo(which, len)))
-  Precip <- PotEvap <- matrix(0, nTS, 1, dimnames = list(NULL, "OUT"))
-  Qrelease <- NULL
-  if (which == "reservoir") {
-    Qrelease <- data.frame(Dam = rep(0, nTS))
-  }
+  g <- suppressWarnings(CreateGRiwrm(
+    nodesInjToReservoir(
+      injLength = len,
+      damDown = NA_character_,
+      toReservoir = which == "reservoir",
+      gaugedArea = 100
+    )
+  ))
+  Precip <- PotEvap <- matrix(0, nTS, 1, dimnames = list(NULL, "Gauged"))
   inputs <- suppressWarnings(
     CreateInputsModel(
       g,
       DatesR = datesR,
       Precip = Precip,
       PotEvap = PotEvap,
-      Qinf = data.frame(DI = pulse),
-      Qrelease = Qrelease
+      Qinf = data.frame(Inj = pulse),
+      Qrelease = if (which == "reservoir") {
+        data.frame(Dam = rep(0, nTS))
+      } else {
+        NULL
+      }
     )
   )
   options <- suppressWarnings(
     CreateRunOptions(inputs, IndPeriod_Run = seq_len(nTS))
   )
-  param <- list(OUT = c(100, 2, 500, 0.5, 1))
-  if (which == "reservoir") {
-    # the GR4J node has no upstream node here: four parameters
-    param$OUT <- c(100, 2, 500, 0.5)
-    param$Dam <- c(1e9, 1)
+  # the celerity of the routing at the GR4J node is the first of its parameters
+  # (100 m/s here); a GR4J node fed by an unmodeled node is run with the
+  # propagation of upstream basins and takes an additional parameter
+  param <- if (which == "reservoir") {
+    list(Gauged = c(100, 2, 500, 0.5), Dam = c(1e9, 1))
+  } else {
+    list(Gauged = c(100, 2, 500, 0.5, 1))
   }
   OM <- suppressWarnings(
     suppressMessages(
@@ -172,7 +141,7 @@ responseToInjection <- function(which, len, pulse) {
   if (which == "reservoir") {
     return(OM$Dam$Vsim - 5e8)
   }
-  return(OM$OUT$Qsim_m3)
+  return(OM$Gauged$Qsim_m3)
 }
 
 test_that("the length of a direct injection into a reservoir is not used by the simulation #223", {
@@ -188,21 +157,24 @@ test_that("the length of a direct injection into a reservoir is not used by the 
   # and the declared distance has no effect at all: the very same volume series
   expect_equal(vFar, vZero)
   # at a node with a model, the same pulse of the same network is routed: the
-  # declared distance splits it between the time steps (measured values,
-  # propagation time 300 km / 100 m/s / 1 day = 0.0347 time step)
+  # declared distance splits it between the time steps. The propagation time is
+  # derived from the declared distance (`length` is in km, see ?CreateGRiwrm),
+  # the celerity of the routing (100 m/s, the first parameter of the GR4J node)
+  # and the time step of the simulation (one day, 86400 s)
+  propStep <- 300 * 1e3 / 100 / 86400
   qZero <- responseToInjection("model", 0, pulse) -
     responseToInjection("model", 0, null)
   qFar <- responseToInjection("model", 300, pulse) -
     responseToInjection("model", 300, null)
   expect_equal(qZero[3], 1e6)
-  expect_equal(qFar[3], 965277.777778)
-  expect_equal(qFar[4], 34722.222222)
+  expect_equal(qFar[3], 1e6 * (1 - propStep))
+  expect_equal(qFar[4], 1e6 * propStep)
 })
 
 test_that("an invalid network gives an error before the length warning #223", {
   # a direct injection into a reservoir with a length (the warning condition) in
   # a network that is not consistent: the node error must be reported first
-  nodes <- nodesInjectionToReservoir(300)
+  nodes <- nodesInjToReservoir(injLength = 300)
   nodes$length[nodes$id == "Gauged"] <- 5
   expect_warning(
     expect_error(

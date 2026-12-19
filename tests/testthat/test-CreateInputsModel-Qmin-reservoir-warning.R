@@ -3,6 +3,8 @@
 # limited by the stored volume: `Qmin` is not part of the rule anymore. The rule
 # of a routed Diversion node (calc_Qdiv) is unchanged, so `Qmin` keeps its
 # meaning for the Diversion of a node that is not a reservoir.
+# The networks used here are built by the shared helper `nodesInjToReservoir`
+# (tests/testthat/helper_RunModel_Reservoir.R).
 
 # Expected message, anchored so that the test checks the whole message text
 msgQminIgnored <- function(id) {
@@ -23,96 +25,62 @@ DATES_QMIN <-
     length.out = NTS_QMIN
   )
 
-#' Network with a reservoir `Dam` fed by a direct injection and drained to a
-#' gauged catchment `Gauged`
-#' @param damDiversion [logical] add an abstraction Diversion row on the `Dam`
-#' @param riverDiversion [logical] add a Diversion row on the `Gauged` node
-nodesQmin <- function(damDiversion = TRUE, riverDiversion = FALSE) {
-  nodes <- data.frame(
-    id = c("Inj", "Dam", "Gauged"),
-    down = c("Dam", "Gauged", NA),
-    length = c(0, 0, NA),
-    area = c(NA_real_, NA_real_, 150),
-    model = c(NA, "RunModel_Reservoir", "RunModel_GR4J"),
-    stringsAsFactors = FALSE
-  )
-  if (damDiversion) {
-    nodes <- rbind(
-      nodes,
-      data.frame(
-        id = "Dam",
-        down = NA_character_,
-        length = NA_real_,
-        area = NA_real_,
-        model = "Diversion",
-        stringsAsFactors = FALSE
-      )
-    )
-  }
-  if (riverDiversion) {
-    nodes <- rbind(
-      nodes,
-      data.frame(
-        id = "Gauged",
-        down = NA_character_,
-        length = NA_real_,
-        area = NA_real_,
-        model = "Diversion",
-        stringsAsFactors = FALSE
-      )
-    )
-  }
-  return(nodes)
-}
-
-#' InputsModel arguments for the networks of `nodesQmin`
-#' @param qmin [numeric] `Qmin` value for the `Dam` column (m3 per time step),
-#'        `NULL` for no `Qmin` argument at all
+#' InputsModel arguments for a network built by [nodesInjToReservoir]: a constant
+#' injection at `Inj`, a constant abstraction at each reservoir and at the
+#' `Gauged` node when it carries a Diversion, and a constant release at each
+#' reservoir
+#' @param nodes [GRiwrm] network description
+#' @param qmin [numeric] `Qmin` values, named by the id of the reservoir column
+#'        (a single unnamed value is applied to the first reservoir), `NULL` for
+#'        no `Qmin` argument at all
 #' @param qminRiver [numeric] `Qmin` value for the `Gauged` column
-getIMQmin <- function(nodes, qmin = 5e5, qminRiver = NULL) {
-  Qinf <-
-    data.frame(
-      Inj = rep(1e6, NTS_QMIN),
-      Dam = rep(-4e5, NTS_QMIN)
-    )
-  if (!is.null(qminRiver)) {
-    Qinf[["Gauged"]] <- rep(-2e5, NTS_QMIN)
-  }
-  Qrelease <- data.frame(Dam = rep(1e5, NTS_QMIN))
-  Qmin <- NULL
-  if (!is.null(qmin)) {
-    Qmin <- data.frame(Dam = rep(qmin, NTS_QMIN))
-  }
-  if (!is.null(qminRiver)) {
-    if (is.null(Qmin)) {
-      Qmin <- data.frame(Gauged = rep(qminRiver, NTS_QMIN))
-    } else {
-      Qmin[["Gauged"]] <- rep(qminRiver, NTS_QMIN)
+#' @param damDemand [numeric] abstraction requested at each reservoir (m3 per
+#'        time step), `NULL` for no `Qinf` column for the reservoirs
+getIMQmin <- function(nodes, qmin = 5e5, qminRiver = NULL, damDemand = 4e5) {
+  damIds <- nodes$id[nodes$model %in% "RunModel_Reservoir"]
+  # a data.frame with one column per named value, each column being the constant
+  # time series of that value (`NULL` when there is no such argument)
+  getTimeSeries <- function(values) {
+    if (is.null(values)) {
+      return(NULL)
     }
+    as.data.frame(lapply(values, function(v) rep(v, NTS_QMIN)))
   }
-  Precip <-
-    PotEvap <- matrix(0, NTS_QMIN, 1, dimnames = list(NULL, "Gauged"))
+  if (!is.null(qmin) && is.null(names(qmin))) {
+    names(qmin) <- damIds[seq_along(qmin)]
+  }
+  if (!is.null(qminRiver)) {
+    qmin[["Gauged"]] <- qminRiver
+  }
+  Qinf <- c(
+    list(Inj = 1e6),
+    if (!is.null(damDemand)) {
+      stats::setNames(rep(-damDemand, length(damIds)), damIds)
+    },
+    if (!is.null(qminRiver)) list(Gauged = -2e5)
+  )
+  Precip <- PotEvap <- matrix(0, NTS_QMIN, 1, dimnames = list(NULL, "Gauged"))
   return(CreateInputsModel(
     CreateGRiwrm(nodes),
     DatesR = DATES_QMIN,
     Precip = Precip,
     PotEvap = PotEvap,
-    Qinf = Qinf,
-    Qmin = Qmin,
-    Qrelease = Qrelease
+    Qinf = getTimeSeries(Qinf),
+    Qmin = getTimeSeries(qmin),
+    Qrelease = getTimeSeries(stats::setNames(rep(1e5, length(damIds)), damIds))
   ))
 }
 
 test_that("warning when a Qmin is given for a reservoir node #223", {
   expect_warning(
-    getIMQmin(nodesQmin(), qmin = 5e5),
+    getIMQmin(nodesInjToReservoir(damDiversion = TRUE), qmin = 5e5),
     regexp = msgQminIgnored("Dam")
   )
 })
 
 test_that("no warning when the Qmin of a reservoir node is zero #223", {
   expect_warning(
-    getIMQmin(nodesQmin(), qmin = 0),
+    getIMQmin(nodesInjToReservoir(damDiversion = TRUE), qmin = 0),
     regexp = NA
   )
 })
@@ -120,7 +88,9 @@ test_that("no warning when the Qmin of a reservoir node is zero #223", {
 test_that("no warning when the Qmin column of a reservoir is absent #223", {
   # the pre-existing warning about the missing columns of `Qmin` is emitted,
   # but not the one about an unused `Qmin`
-  w <- capture_warnings(getIMQmin(nodesQmin(), qmin = NULL))
+  w <- capture_warnings(
+    getIMQmin(nodesInjToReservoir(damDiversion = TRUE), qmin = NULL)
+  )
   expect_match(
     w,
     "Zero values are applied by default",
@@ -134,106 +104,40 @@ test_that("no warning for the Qmin of a Diversion on a river node #223", {
   # the Qmin of the reservoir node is zero, the one of the river Diversion is
   # non-zero: the rule of calc_Qdiv still uses it, so nothing is ignored
   expect_warning(
-    getIMQmin(nodesQmin(riverDiversion = TRUE), qmin = 0, qminRiver = 3e5),
+    getIMQmin(
+      nodesInjToReservoir(damDiversion = TRUE, riverDiversion = TRUE),
+      qmin = 0,
+      qminRiver = 3e5
+    ),
     regexp = NA
   )
-})
-
-test_that("only the Qmin of the reservoir node is reported when both have one #223", {
-  w <- capture_warnings(
-    getIMQmin(
-      nodesQmin(riverDiversion = TRUE),
-      qmin = 5e5,
-      qminRiver = 3e5
-    )
-  )
-  expect_length(grep(msgQminIgnored("Dam"), w), 1)
-  expect_length(grep(msgQminIgnored("Gauged"), w), 0)
 })
 
 test_that("warning when a Qmin is given without any Diversion row #223", {
   # the network has no Diversion row at all: the Qmin column of the reservoir is
   # still provided and still ignored
-  nodes <- data.frame(
-    id = c("Inj", "Dam", "Gauged"),
-    down = c("Dam", "Gauged", NA),
-    length = c(0, 0, NA),
-    area = c(NA_real_, NA_real_, 150),
-    model = c(NA, "RunModel_Reservoir", "RunModel_GR4J"),
-    stringsAsFactors = FALSE
-  )
-  Precip <-
-    PotEvap <- matrix(0, NTS_QMIN, 1, dimnames = list(NULL, "Gauged"))
   expect_warning(
-    CreateInputsModel(
-      CreateGRiwrm(nodes),
-      DatesR = DATES_QMIN,
-      Precip = Precip,
-      PotEvap = PotEvap,
-      Qinf = data.frame(Inj = rep(1e6, NTS_QMIN)),
-      Qmin = data.frame(Dam = rep(5e5, NTS_QMIN)),
-      Qrelease = data.frame(Dam = rep(1e5, NTS_QMIN))
+    getIMQmin(
+      nodesInjToReservoir(),
+      qmin = 5e5,
+      damDemand = NULL
     ),
     regexp = msgQminIgnored("Dam")
   )
 })
 
 test_that("one warning per reservoir node with an unused Qmin #223", {
-  nodes <- data.frame(
-    id = c("Inj", "Dam1", "Dam2", "Gauged"),
-    down = c("Dam1", "Dam2", "Gauged", NA),
-    length = c(0, 0, 0, NA),
-    area = c(NA_real_, NA_real_, NA_real_, 150),
-    model = c(
-      NA,
-      "RunModel_Reservoir",
-      "RunModel_Reservoir",
-      "RunModel_GR4J"
-    ),
-    stringsAsFactors = FALSE
-  )
-  nodes <- rbind(
-    nodes,
-    data.frame(
-      id = c("Dam1", "Dam2"),
-      down = c(NA_character_, NA_character_),
-      length = c(NA_real_, NA_real_),
-      area = c(NA_real_, NA_real_),
-      model = c("Diversion", "Diversion"),
-      stringsAsFactors = FALSE
-    )
-  )
-  griwrm <- CreateGRiwrm(nodes)
-  DatesR <- DATES_QMIN
-  Precip <-
-    PotEvap <- matrix(0, NTS_QMIN, 1, dimnames = list(NULL, "Gauged"))
-  Qinf <-
-    data.frame(
-      Inj = rep(1e6, NTS_QMIN),
-      Dam1 = rep(-1e5, NTS_QMIN),
-      Dam2 = rep(-1e5, NTS_QMIN)
-    )
-  Qrelease <-
-    data.frame(Dam1 = rep(1e5, NTS_QMIN), Dam2 = rep(1e5, NTS_QMIN))
-  Qmin <-
-    data.frame(Dam1 = rep(5e5, NTS_QMIN), Dam2 = rep(2e5, NTS_QMIN))
-  w <- capture_warnings(
-    CreateInputsModel(
-      griwrm,
-      DatesR = DatesR,
-      Precip = Precip,
-      PotEvap = PotEvap,
-      Qinf = Qinf,
-      Qmin = Qmin,
-      Qrelease = Qrelease
-    )
-  )
+  w <- capture_warnings(getIMQmin(
+    nodesInjToReservoir(damIds = c("Dam1", "Dam2"), damDiversion = TRUE),
+    qmin = c(Dam1 = 5e5, Dam2 = 2e5),
+    damDemand = 1e5
+  ))
   expect_length(grep(msgQminIgnored("Dam1"), w), 1)
   expect_length(grep(msgQminIgnored("Dam2"), w), 1)
 })
 
 test_that("the warning is a warning only: the inputs are unchanged #223", {
-  IM <- suppressWarnings(getIMQmin(nodesQmin(), qmin = 5e5))
+  IM <- suppressWarnings(getIMQmin(nodesInjToReservoir(damDiversion = TRUE)))
   expect_s3_class(IM, "GRiwrmInputsModel")
   # the provided Qmin column is kept in the node InputsModel, it is only ignored
   # by the model of the reservoir

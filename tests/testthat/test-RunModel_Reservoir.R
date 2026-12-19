@@ -327,243 +327,82 @@ test_that("plot.OutputsModelReservoir should handle parameter 'which'", {
   expect_no_error(plot(OM, which = "Regime"))
 })
 
+
 ## ---------------------------------------------------------------------------
-## Reservoir node carrying a Diversion (issues #217 and #222)
+## Reservoir node carrying a Diversion (#217), reservoir fed by a modeled
+## upstream node (#220, #222) and warm-up tranche of the unoperable direct
+## abstraction (#222 extension agreed on 2026-12-19).
 ## Deterministic networks ported from .scratch/vnf-repro/contracts.R (cases A-F)
 ## and .scratch/vnf-repro/qover-matrix.R. No rainfall-runoff node is connected to
 ## the reservoir, except the DUMMY one which is disconnected and only there so
 ## that the time step of the simulation is known (a DirectInjection node has no
 ## model of its own). The Diversion row shares the id of the reservoir node and
-## has `down = NA` so that the derived water leaves the network.
+## has `down = NA` so that the diverted volume leaves the network.
+## `OutputsModel$Qover_m3` covers the run period only; the warm-up part of the
+## same time series must be reported by `OutputsModel$RunOptions$WarmUpQover_m3`,
+## written by the reservoir itself and never left as the value inherited from
+## RunModel_Routing.
 ## ---------------------------------------------------------------------------
 
 VMAX_U1 <- 1e6 # m3; initial storage is Vmax/2 = 5e5 m3 (IniStates left NA)
+NTS_U1 <- 6L # time steps of the configurations ported from contracts.R
+NTS_QOVR <- 10L # time steps of the configurations ported from qover-matrix.R
+NWU_U1 <- 3L # warm-up time steps when a warm-up period is simulated
+# Daily series, long enough for every configuration of the lot; the time steps
+# of a configuration are taken from its beginning
 DATES_U1 <- seq(
   as.POSIXct("2020-01-01", tz = "UTC"),
   by = "day",
-  length.out = 6
+  length.out = NTS_QOVR
 )
-NTS_U1 <- length(DATES_U1)
 
-#' Reservoir network with an optional unmodeled DirectInjection node `INJ`
-#' and an optional Diversion on the reservoir node
-getNodesDamU1 <- function(withDiversion = TRUE, withINJ = TRUE) {
-  nodes <- data.frame(
-    id = c("DUMMY", "Dam"),
-    down = c(NA_character_, NA_character_),
-    length = c(NA_real_, NA_real_),
-    area = c(100, NA_real_),
-    model = c("RunModel_GR4J", "RunModel_Reservoir"),
-    stringsAsFactors = FALSE
-  )
-  if (withINJ) {
-    nodes <- rbind(
-      nodes,
-      data.frame(
-        id = "INJ",
-        down = "Dam",
-        length = 0,
-        area = NA_real_,
-        model = NA_character_
-      )
-    )
-  }
-  if (withDiversion) {
-    nodes <- rbind(
-      nodes,
-      data.frame(
-        id = "Dam",
-        down = NA_character_,
-        length = NA_real_,
-        area = NA_real_,
-        model = "Diversion"
-      )
-    )
-  }
-  return(nodes)
-}
-
-#' Run the deterministic reservoir network
-#' @param demand [numeric] diverted volume requested per time step (m3)
-#' @param qmin [numeric] `Qmin` value for the diversion (m3 per time step)
+#' Build and run the deterministic reservoir network of the lot: the disconnected
+#' GR4J `DUMMY` node (it gives the model a time step), the reservoir `Dam`
+#' (Vmax = VMAX_U1, so V0 = Vmax/2 with default initial states), the unmodeled
+#' direct injection `Inj`, and, on demand, the modeled upstream GR4J `UP` (itself
+#' over-abstracted by the unmodeled `WDRUP` withdrawal), the unmodeled direct
+#' withdrawal `WDR` into the reservoir, and a Diversion row on `Dam` (added as
+#' soon as a diversion `demand` is given).
+#' @param inj [numeric] value of the `Inj` row (m3 per time step), a negative
+#'        value is a direct withdrawal
+#' @param demand [numeric] volume requested by the Diversion row (m3 per time
+#'        step), `NULL` for no Diversion
+#' @param qmin [numeric] `Qmin` value of the `Dam` column (m3 per time step)
+#' @param qrelease [numeric] imposed release at `Dam` (m3 per time step)
+#' @param withUP [logical] add the modeled upstream node `UP`
+#' @param upDrafted [logical] over-abstract `UP` with the unmodeled `WDRUP`
+#'        withdrawal (requires `withUP`)
+#' @param wdr [numeric] value of the direct withdrawal `WDR` (m3 per time step),
+#'        `0` for no such node
+#' @param forced [logical] value of `forceReservoirObs`
+#' @param nTS [integer] number of simulated time steps
+#' @param warmUp [integer] time steps of the warm-up period, `0` for none
+#' @param nullWarmUp [logical] remove the `IndPeriod_WarmUp` element of the
+#'        `RunOptions` of the node instead of setting it to `0L`
 getOmdamU1 <- function(
-  nodes,
-  inj = NULL,
+  inj = 0,
   demand = NULL,
   qmin = NULL,
   qrelease = 0,
-  meteoIds = "DUMMY",
-  forced = FALSE
+  withUP = FALSE,
+  upDrafted = FALSE,
+  wdr = 0,
+  forced = FALSE,
+  nTS = NTS_U1,
+  warmUp = 0L,
+  nullWarmUp = FALSE
 ) {
-  griwrm <- CreateGRiwrm(nodes)
-  Qinf <- NULL
-  if (!is.null(inj)) {
-    Qinf <- data.frame(INJ = rep(inj, NTS_U1))
-  }
-  if (!is.null(demand)) {
-    # a negative Qinf value on a Diversion node is a request for abstraction
-    Qinf <- cbind(Qinf, Dam = rep(-demand, NTS_U1))
-  }
-  Precip <- PotEvap <- matrix(
-    0,
-    NTS_U1,
-    length(meteoIds),
-    dimnames = list(NULL, meteoIds)
-  )
-  InputsModel <- suppressWarnings(CreateInputsModel(
-    griwrm,
-    DatesR = DATES_U1,
-    Precip = Precip,
-    PotEvap = PotEvap,
-    Qinf = Qinf,
-    Qmin = if (is.null(qmin)) NULL else data.frame(Dam = rep(qmin, NTS_U1)),
-    Qrelease = data.frame(Dam = rep(qrelease, NTS_U1))
-  ))
-  # no warm-up period for these short deterministic series
-  RunOptions <- suppressWarnings(CreateRunOptions(
-    InputsModel,
-    IndPeriod_Run = seq_len(NTS_U1)
-  ))
-  Param <- list(
-    Dam = c(VMAX_U1, 1),
-    DUMMY = c(100, 2, 500, 0.5)
-  )
-  OM <- suppressWarnings(suppressMessages(RunModel(
-    InputsModel,
-    RunOptions = RunOptions,
-    Param = Param,
-    forceReservoirObs = forced
-  )))
-  return(OM)
-}
-
-test_that("Diversion on a reservoir is capped by the stored volume #217", {
-  # demand 1e7 m3/step, Qmin = 5e5 m3/step, injection 1e6 m3/step
-  # V0 = 5e5 => 1.5e6 m3 available at step 1, 1e6 m3 at each following step
-  OM <- getOmdamU1(
-    nodes = getNodesDamU1(),
-    inj = 1e6,
-    demand = 1e7,
-    qmin = 5e5,
-    qrelease = 0
-  )
-  expect_equal(OM$Dam$Qdiv_m3, c(1.5e6, rep(1e6, 5)))
-  expect_equal(OM$Dam$Vsim, rep(0, NTS_U1))
-  # the abstraction must not draft the release downstream of the reservoir
-  expect_equal(OM$Dam$Qsim_m3, rep(0, NTS_U1))
-})
-
-test_that("Qmin is not used by the diversion rule of a reservoir #217", {
-  # the same network and the same request, with and without a Qmin column: the
-  # outputs of the reservoir must be identical (the Qmin threshold is not part
-  # of the rule at a reservoir node, unlike at a routed Diversion node)
-  nodes <- getNodesDamU1()
-  OM_noQmin <- getOmdamU1(
-    nodes = nodes,
-    inj = 2e5,
-    demand = 4e5,
-    qrelease = 1e5
-  )
-  OM_Qmin <- getOmdamU1(
-    nodes = nodes,
-    inj = 2e5,
-    demand = 4e5,
-    qmin = 1e5,
-    qrelease = 1e5
-  )
-  expect_equal(OM_Qmin$Dam$Qdiv_m3, OM_noQmin$Dam$Qdiv_m3)
-  expect_equal(OM_Qmin$Dam$Vsim, OM_noQmin$Dam$Vsim)
-  # analytic values, Qmin = 1e5 present: V0 = 5e5 m3 and 2e5 m3 in at each step
-  # step 1: 7e5 available => 4e5 diverted, 1e5 released, 2e5 stored
-  # step 2: 4e5 available => 4e5 diverted, nothing released, nothing stored
-  # step 3 onwards: 2e5 available => all diverted, nothing released
-  expect_equal(OM_Qmin$Dam$Qdiv_m3, c(4e5, 4e5, rep(2e5, 4)))
-  expect_equal(OM_Qmin$Dam$Qsim_m3, c(1e5, rep(0, 5)))
-  expect_equal(OM_Qmin$Dam$Vsim, c(2e5, rep(0, 5)))
-  # the volume balance closes: V_end = V_start + inflow - Qdiv - release
-  Vstart <- c(VMAX_U1 / 2, head(OM_Qmin$Dam$Vsim, -1))
-  expect_equal(
-    OM_Qmin$Dam$Vsim,
-    Vstart + 2e5 - OM_Qmin$Dam$Qdiv_m3 - OM_Qmin$Dam$Qsim_m3
-  )
-})
-
-test_that("A direct withdrawal empties the storage before the diversion #217", {
-  # unmodeled direct withdrawal of 2e6 m3/step and diversion demand of 1e6
-  # m3/step: the diversion gets only what the direct withdrawal leaves, i.e.
-  # nothing, and Qover_m3 reports the unoperable direct withdrawal
-  OM <- getOmdamU1(
-    nodes = getNodesDamU1(),
-    inj = -2e6,
-    demand = 1e6,
-    qrelease = 0
-  )
-  expect_equal(OM$Dam$Qdiv_m3, rep(0, NTS_U1))
-  # V0 = 5e5 m3 => unoperable volume of 1.5e6 m3 at step 1, then 2e6 m3
-  expect_equal(OM$Dam$Qover_m3, c(1.5e6, rep(2e6, 5)))
-})
-
-test_that("The diversion cap applies in forceReservoirObs mode too #217", {
-  # demand 1e7 m3/step with Qrelease = 3e6 m3/step and no inflow: the released
-  # flow is not limited by the storage in forced mode while the diverted volume
-  # remains limited by the stored volume in both modes
-  nodes <- getNodesDamU1()
-  OM_forced <- getOmdamU1(
-    nodes = nodes,
-    inj = 0,
-    demand = 1e7,
-    qrelease = 3e6,
-    forced = TRUE
-  )
-  OM_normal <- getOmdamU1(
-    nodes = nodes,
-    inj = 0,
-    demand = 1e7,
-    qrelease = 3e6,
-    forced = FALSE
-  )
-  expect_equal(OM_forced$Dam$Qdiv_m3, c(VMAX_U1 / 2, rep(0, 5)))
-  expect_equal(OM_normal$Dam$Qdiv_m3, c(VMAX_U1 / 2, rep(0, 5)))
-  expect_equal(OM_forced$Dam$Qsim_m3, rep(3e6, NTS_U1))
-  expect_equal(OM_normal$Dam$Qsim_m3, rep(0, NTS_U1))
-})
-
-test_that("An unmet diversion demand is not reported by Qover_m3 #222", {
-  # Qover_m3 at a reservoir node notifies the volumes of the unmodeled direct
-  # abstractions that cannot be operated (see the Details section of
-  # ?RunModel_Reservoir), not the unmet demand of the Diversion
-  OM <- getOmdamU1(
-    nodes = getNodesDamU1(),
-    inj = 1e6,
-    demand = 1e7,
-    qrelease = 0
-  )
-  expect_false(is.null(OM$Dam$Qover_m3))
-  expect_equal(sum(OM$Dam$Qover_m3), 0)
-})
-
-#' Reservoir fed by a modeled upstream node (GR4J `UP`) and/or by an unmodeled
-#' direct withdrawal (`WDR`): the four configurations of
-#' .scratch/vnf-repro/qover-matrix.R (10 daily steps, Vmax = 1e6 m3,
-#' Qrelease = 0, zero meteor forcing)
-getOMqoverU1 <- function(withUP = FALSE, withWDR = FALSE, upDrafted = FALSE) {
-  nTS <- 10L
-  dates <- seq(
-    as.POSIXct("2020-01-01", tz = "UTC"),
-    by = "day",
-    length.out = nTS
-  )
   nodes <- data.frame(
-    id = c("DUMMY", "Dam"),
-    down = c(NA_character_, NA_character_),
-    length = c(NA_real_, NA_real_),
-    area = c(100, NA_real_),
-    model = c("RunModel_GR4J", "RunModel_Reservoir"),
+    id = c("DUMMY", "Dam", "Inj"),
+    down = c(NA_character_, NA_character_, "Dam"),
+    length = c(NA_real_, NA_real_, 0),
+    area = c(100, NA_real_, NA_real_),
+    model = c("RunModel_GR4J", "RunModel_Reservoir", NA_character_),
     stringsAsFactors = FALSE
   )
   meteoIds <- "DUMMY"
   Param <- list(Dam = c(VMAX_U1, 1), DUMMY = c(100, 2, 500, 0.5))
-  Qinf <- NULL
+  Qinf <- data.frame(Inj = rep(inj, nTS))
   if (withUP) {
     nodes <- rbind(
       nodes,
@@ -572,7 +411,8 @@ getOMqoverU1 <- function(withUP = FALSE, withWDR = FALSE, upDrafted = FALSE) {
         down = "Dam",
         length = 1,
         area = 100,
-        model = "RunModel_GR4J"
+        model = "RunModel_GR4J",
+        stringsAsFactors = FALSE
       )
     )
     meteoIds <- c(meteoIds, "UP")
@@ -587,15 +427,16 @@ getOMqoverU1 <- function(withUP = FALSE, withWDR = FALSE, upDrafted = FALSE) {
         down = "UP",
         length = 0,
         area = NA_real_,
-        model = NA_character_
+        model = NA_character_,
+        stringsAsFactors = FALSE
       )
     )
-    Qinf <- data.frame(WDRUP = rep(-1e8, nTS))
+    Qinf$WDRUP <- rep(-1e8, nTS)
     # a modeled node with an unmodeled upstream node is run with the
     # propagation of upstream basins and takes an additional parameter
     Param$UP <- c(100, 2, 500, 0.5, 1)
   }
-  if (withWDR) {
+  if (wdr != 0) {
     nodes <- rbind(
       nodes,
       data.frame(
@@ -603,61 +444,141 @@ getOMqoverU1 <- function(withUP = FALSE, withWDR = FALSE, upDrafted = FALSE) {
         down = "Dam",
         length = 0,
         area = NA_real_,
-        model = NA_character_
+        model = NA_character_,
+        stringsAsFactors = FALSE
       )
     )
-    Qinf <- cbind(Qinf, WDR = rep(-4e5, nTS))
+    Qinf$WDR <- rep(wdr, nTS)
   }
-  griwrm <- CreateGRiwrm(nodes)
+  if (!is.null(demand)) {
+    # a negative Qinf value on a Diversion node is a request for abstraction
+    nodes <- rbind(
+      nodes,
+      data.frame(
+        id = "Dam",
+        down = NA_character_,
+        length = NA_real_,
+        area = NA_real_,
+        model = "Diversion",
+        stringsAsFactors = FALSE
+      )
+    )
+    Qinf$Dam <- rep(-demand, nTS)
+  }
   Precip <- PotEvap <- matrix(
     0,
     nTS,
     length(meteoIds),
-    dimnames = list(
-      NULL,
-      meteoIds
-    )
+    dimnames = list(NULL, meteoIds)
   )
   InputsModel <- suppressWarnings(CreateInputsModel(
-    griwrm,
-    DatesR = dates,
+    CreateGRiwrm(nodes),
+    DatesR = DATES_U1[seq_len(nTS)],
     Precip = Precip,
     PotEvap = PotEvap,
     Qinf = Qinf,
-    Qrelease = data.frame(Dam = rep(0, nTS))
+    Qmin = if (is.null(qmin)) NULL else data.frame(Dam = rep(qmin, nTS)),
+    Qrelease = data.frame(Dam = rep(qrelease, nTS))
   ))
-  # no warm-up period for these short deterministic series
   RunOptions <- suppressWarnings(CreateRunOptions(
     InputsModel,
-    IndPeriod_Run = seq_len(nTS)
+    IndPeriod_WarmUp = if (warmUp > 0) seq_len(warmUp) else 0L,
+    IndPeriod_Run = if (warmUp > 0) seq.int(warmUp + 1, nTS) else seq_len(nTS)
   ))
-  OM <- suppressWarnings(suppressMessages(RunModel(
+  if (nullWarmUp) {
+    # a RunOptions object without warm-up period, given as NULL instead of 0L
+    RunOptions$Dam$IndPeriod_WarmUp <- NULL
+  }
+  return(suppressWarnings(suppressMessages(RunModel(
     InputsModel,
     RunOptions = RunOptions,
-    Param = Param
-  )))
-  return(OM)
+    Param = Param,
+    forceReservoirObs = forced
+  ))))
 }
+
+test_that("Diversion on a reservoir is capped by the stored volume #217 #222", {
+  # demand 1e7 m3/step, Qmin = 5e5 m3/step, injection 1e6 m3/step
+  # V0 = 5e5 => 1.5e6 m3 available at step 1, 1e6 m3 at each following step
+  OM <- getOmdamU1(inj = 1e6, demand = 1e7, qmin = 5e5)
+  expect_equal(OM$Dam$Qdiv_m3, c(1.5e6, rep(1e6, NTS_U1 - 1)))
+  expect_equal(OM$Dam$Vsim, rep(0, NTS_U1))
+  # the abstraction must not draft the release downstream of the reservoir
+  expect_equal(OM$Dam$Qsim_m3, rep(0, NTS_U1))
+  # Qover_m3 notifies the volumes of the unmodeled direct abstractions that
+  # cannot be operated (see the Details section of ?RunModel_Reservoir), not the
+  # unmet demand of the Diversion: there is no direct abstraction here
+  expect_equal(OM$Dam$Qover_m3, rep(0, NTS_U1))
+})
+
+test_that("Qmin is not used by the diversion rule of a reservoir #217", {
+  # the same network and the same request, with and without a Qmin column: the
+  # outputs of the reservoir must be identical (the Qmin threshold is not part
+  # of the rule at a reservoir node, unlike at a routed Diversion node)
+  OM_noQmin <- getOmdamU1(inj = 2e5, demand = 4e5, qrelease = 1e5)
+  OM_Qmin <- getOmdamU1(inj = 2e5, demand = 4e5, qmin = 1e5, qrelease = 1e5)
+  expect_equal(OM_Qmin$Dam$Qdiv_m3, OM_noQmin$Dam$Qdiv_m3)
+  expect_equal(OM_Qmin$Dam$Vsim, OM_noQmin$Dam$Vsim)
+  # analytic values, Qmin = 1e5 present: V0 = 5e5 m3 and 2e5 m3 in at each step
+  # step 1: 7e5 available => 4e5 diverted, 1e5 released, 2e5 stored
+  # step 2: 4e5 available => 4e5 diverted, nothing released, nothing stored
+  # step 3 onwards: 2e5 available => all diverted, nothing released
+  expect_equal(OM_Qmin$Dam$Qdiv_m3, c(4e5, 4e5, rep(2e5, NTS_U1 - 2)))
+  expect_equal(OM_Qmin$Dam$Qsim_m3, c(1e5, rep(0, NTS_U1 - 1)))
+  expect_equal(OM_Qmin$Dam$Vsim, c(2e5, rep(0, NTS_U1 - 1)))
+  # the volume balance closes: V_end = V_start + inflow - Qdiv - release
+  Vstart <- c(VMAX_U1 / 2, head(OM_Qmin$Dam$Vsim, -1))
+  expect_equal(
+    OM_Qmin$Dam$Vsim,
+    Vstart + 2e5 - OM_Qmin$Dam$Qdiv_m3 - OM_Qmin$Dam$Qsim_m3
+  )
+})
+
+test_that("A direct withdrawal empties the storage before the diversion #217", {
+  # unmodeled direct withdrawal of 2e6 m3/step and diversion demand of 1e6
+  # m3/step: the diversion gets only what the direct withdrawal leaves, i.e.
+  # nothing, and Qover_m3 reports the unoperable direct withdrawal
+  OM <- getOmdamU1(inj = -2e6, demand = 1e6)
+  expect_equal(OM$Dam$Qdiv_m3, rep(0, NTS_U1))
+  # V0 = 5e5 m3 => unoperable volume of 1.5e6 m3 at step 1, then 2e6 m3
+  expect_equal(OM$Dam$Qover_m3, c(1.5e6, rep(2e6, NTS_U1 - 1)))
+})
+
+test_that("The diversion cap applies in forceReservoirObs mode too #217", {
+  # demand 1e7 m3/step with Qrelease = 3e6 m3/step and no inflow: the released
+  # flow is not limited by the storage in forced mode while the diverted volume
+  # remains limited by the stored volume in both modes
+  OM_forced <- getOmdamU1(demand = 1e7, qrelease = 3e6, forced = TRUE)
+  OM_normal <- getOmdamU1(demand = 1e7, qrelease = 3e6)
+  expect_equal(OM_forced$Dam$Qdiv_m3, c(VMAX_U1 / 2, rep(0, NTS_U1 - 1)))
+  expect_equal(OM_normal$Dam$Qdiv_m3, c(VMAX_U1 / 2, rep(0, NTS_U1 - 1)))
+  expect_equal(OM_forced$Dam$Qsim_m3, rep(3e6, NTS_U1))
+  expect_equal(OM_normal$Dam$Qsim_m3, rep(0, NTS_U1))
+})
 
 test_that("Qover_m3 is always returned by a reservoir node #222", {
   # modeled upstream, no direct abstraction at the reservoir: the item is
   # present and there is no unoperable abstraction
-  OM_up <- getOMqoverU1(withUP = TRUE)
-  expect_false(is.null(OM_up$Dam$Qover_m3))
-  expect_equal(sum(OM_up$Dam$Qover_m3), 0)
+  OM_up <- getOmdamU1(withUP = TRUE, nTS = NTS_QOVR)
+  expect_equal(OM_up$Dam$Qover_m3, rep(0, NTS_QOVR))
   # unmodeled direct withdrawal only: V0 = 5e5 m3 and -4e5 m3 per step,
   # Qrelease = 0 => deficit of 3e5 m3 at step 2 then 4e5 m3 at steps 3 to 10
-  OM_wdr <- getOMqoverU1(withWDR = TRUE)
-  expect_false(is.null(OM_wdr$Dam$Qover_m3))
-  expect_equal(
-    OM_wdr$Dam$Qover_m3,
-    c(0, 3e5, rep(4e5, 8))
-  )
+  OM_wdr <- getOmdamU1(wdr = -4e5, nTS = NTS_QOVR)
+  expect_equal(OM_wdr$Dam$Qover_m3, c(0, 3e5, rep(4e5, NTS_QOVR - 2)))
   # modeled upstream and direct withdrawal: the routed inflows reduce the
-  # deficit, value measured by .scratch/vnf-repro/qover-matrix.R
-  OM_both <- getOMqoverU1(withUP = TRUE, withWDR = TRUE)
-  expect_false(is.null(OM_both$Dam$Qover_m3))
-  expect_equal(sum(OM_both$Dam$Qover_m3), 454379, tolerance = 1e-5)
+  # deficit. It is derived from the balance of the storage instead of being
+  # pinned to a measured value: at each time step the notified deficit is what
+  # the volume stored at the end of the previous step plus the routed inflows
+  # cannot supply to the 4e5 m3 requested by WDR (the direct withdrawal is added
+  # to the inflows of the storage, hence the -4e5)
+  OM_both <- getOmdamU1(withUP = TRUE, wdr = -4e5, nTS = NTS_QOVR)
+  expect_equal(
+    OM_both$Dam$Qover_m3,
+    pmax(
+      0,
+      4e5 - c(VMAX_U1 / 2, head(OM_both$Dam$Vsim, -1)) - OM_both$Dam$Qinflows_m3
+    )
+  )
 })
 
 test_that("Qover_m3 of a reservoir node is its own deficit, not the inherited
@@ -665,7 +586,7 @@ test_that("Qover_m3 of a reservoir node is its own deficit, not the inherited
   # the modeled upstream node over-abstracts by its own direct withdrawal: its
   # over-abstraction must not be reported at the reservoir node, which has no
   # unoperable abstraction itself
-  OM <- getOMqoverU1(withUP = TRUE, upDrafted = TRUE)
+  OM <- getOmdamU1(withUP = TRUE, upDrafted = TRUE, nTS = NTS_QOVR)
   expect_gt(sum(OM$UP$Qover_m3), 0)
   expect_equal(length(OM$Dam$Qover_m3), length(OM$Dam$Qsim_m3))
   expect_equal(sum(OM$Dam$Qover_m3), 0)
@@ -678,114 +599,11 @@ test_that("Qinflows_m3 is returned by RunModel_Reservoir without modeled
   # archived for every reservoir node by RunModel.Supervisor. It holds the
   # inflows coming from a modeled upstream only, so it is zero here (the
   # injection into the storage is not a routed inflow)
-  OM <- getOmdamU1(
-    nodes = getNodesDamU1(withDiversion = FALSE),
-    inj = 5e4,
-    qrelease = 0
-  )
-  expect_false(is.null(OM$Dam$Qinflows_m3))
-  expect_equal(length(OM$Dam$Qinflows_m3), NTS_U1)
+  OM <- getOmdamU1(inj = 5e4)
   expect_equal(OM$Dam$Qinflows_m3, rep(0, NTS_U1))
   # the injection is still added to the storage: V0 = 5e5 + 5e4 per step
   expect_equal(OM$Dam$Vsim, VMAX_U1 / 2 + 5e4 * seq_len(NTS_U1))
 })
-
-## ---------------------------------------------------------------------------
-## Warm-up tranche of the unoperable direct abstraction at a reservoir node
-## (issue #222, extension agreed on 2026-12-19). `OutputsModel$Qover_m3` covers
-## the run period only; the warm-up part of the same time series must be reported
-## by `OutputsModel$RunOptions$WarmUpQover_m3`, written by the reservoir itself
-## and never left as the value inherited from RunModel_Routing.
-## ---------------------------------------------------------------------------
-
-NTS_WU <- 6L
-NWU_WU <- 3L
-DATES_WU <- seq(
-  as.POSIXct("2020-01-01", tz = "UTC"),
-  by = "day",
-  length.out = NTS_WU
-)
-
-#' Reservoir `Dam` fed by the unmodeled DirectInjection node `INJ` (a positive
-#' value injects water, a negative one is a direct withdrawal) and, optionally,
-#' by the modeled upstream node `UP`, itself over-abstracted by the unmodeled
-#' `WDRUP` withdrawal. The first `NWU_WU` steps are the warm-up period, the
-#' remaining ones are the run period. No Diversion: the notified deficit is the
-#' one of the unmodeled direct abstraction only.
-getOMwarmUpU6 <- function(
-  withUP = FALSE,
-  inj = 0,
-  warmUp = TRUE,
-  nullWarmUp = FALSE
-) {
-  nodes <- data.frame(
-    id = c("DUMMY", "Dam", "INJ"),
-    down = c(NA_character_, NA_character_, "Dam"),
-    length = c(NA_real_, NA_real_, 0),
-    area = c(100, NA_real_, NA_real_),
-    model = c("RunModel_GR4J", "RunModel_Reservoir", NA_character_),
-    stringsAsFactors = FALSE
-  )
-  meteoIds <- "DUMMY"
-  Param <- list(Dam = c(VMAX_U1, 1), DUMMY = c(100, 2, 500, 0.5))
-  Qinf <- data.frame(INJ = rep(inj, NTS_WU))
-  if (withUP) {
-    nodes <- rbind(
-      nodes,
-      data.frame(
-        id = "UP",
-        down = "Dam",
-        length = 1,
-        area = 100,
-        model = "RunModel_GR4J"
-      ),
-      data.frame(
-        id = "WDRUP",
-        down = "UP",
-        length = 0,
-        area = NA_real_,
-        model = NA_character_
-      )
-    )
-    meteoIds <- c(meteoIds, "UP")
-    # a modeled node with an unmodeled upstream node is run with the
-    # propagation of upstream basins and takes an additional parameter
-    Param$UP <- c(100, 2, 500, 0.5, 1)
-    Qinf$WDRUP <- rep(-1e8, NTS_WU)
-  }
-  griwrm <- CreateGRiwrm(nodes)
-  Precip <- PotEvap <- matrix(
-    0,
-    NTS_WU,
-    length(meteoIds),
-    dimnames = list(NULL, meteoIds)
-  )
-  InputsModel <- suppressWarnings(CreateInputsModel(
-    griwrm,
-    DatesR = DATES_WU,
-    Precip = Precip,
-    PotEvap = PotEvap,
-    Qinf = Qinf,
-    Qrelease = data.frame(Dam = rep(0, NTS_WU))
-  ))
-  ipWarmUp <- if (warmUp) seq_len(NWU_WU) else 0L
-  ipRun <- if (warmUp) (NWU_WU + 1):NTS_WU else seq_len(NTS_WU)
-  RunOptions <- suppressWarnings(CreateRunOptions(
-    InputsModel,
-    IndPeriod_WarmUp = ipWarmUp,
-    IndPeriod_Run = ipRun
-  ))
-  if (nullWarmUp) {
-    # a RunOptions object without warm-up period, given as NULL instead of 0L
-    RunOptions$Dam$IndPeriod_WarmUp <- NULL
-  }
-  OM <- suppressWarnings(suppressMessages(RunModel(
-    InputsModel,
-    RunOptions = RunOptions,
-    Param = Param
-  )))
-  return(OM)
-}
 
 test_that("WarmUpQover_m3 reports the warm-up deficit of a reservoir #222", {
   # Vmax = 1e6 m3 => V0 = 5e5 m3 at the beginning of the warm-up period and
@@ -793,31 +611,24 @@ test_that("WarmUpQover_m3 reports the warm-up deficit of a reservoir #222", {
   # warm-up step 1: 5e5 - 4e5 = 1e5 stored, no unoperable volume
   # warm-up step 2: 1e5 - 4e5 = -3e5 => deficit of 3e5, storage emptied
   # warm-up step 3 onwards: the whole 4e5 m3 request is unoperable
-  OM <- getOMwarmUpU6(inj = -4e5)
-  expect_false(is.null(OM$Dam$RunOptions$WarmUpQover_m3))
-  expect_equal(length(OM$Dam$RunOptions$WarmUpQover_m3), NWU_WU)
+  OM <- getOmdamU1(inj = -4e5, warmUp = NWU_U1)
   expect_equal(OM$Dam$RunOptions$WarmUpQover_m3, c(0, 3e5, 4e5))
-  # the run period tranche keeps the same time series on its own indices
-  expect_equal(OM$Dam$Qover_m3, rep(4e5, NTS_WU - NWU_WU))
-  # the deficit is computed over the whole period (warm-up + run)
-  expect_equal(
-    sum(OM$Dam$RunOptions$WarmUpQover_m3) + sum(OM$Dam$Qover_m3),
-    1.9e6
-  )
+  # the run period tranche keeps the same time series on its own indices: the
+  # deficit is computed over the whole period (warm-up + run)
+  expect_equal(OM$Dam$Qover_m3, rep(4e5, NTS_U1 - NWU_U1))
 })
 
 test_that("WarmUpQover_m3 is zero-filled by a reservoir without direct
            withdrawal #222", {
   # no unmodeled direct withdrawal: both tranches are columns of zeros produced
   # by the reservoir model itself (not by the routing of the inflows)
-  OM <- getOMwarmUpU6(inj = 5e4)
-  expect_false(is.null(OM$Dam$RunOptions$WarmUpQover_m3))
-  expect_equal(OM$Dam$RunOptions$WarmUpQover_m3, rep(0, NWU_WU))
-  expect_equal(OM$Dam$Qover_m3, rep(0, NTS_WU - NWU_WU))
+  OM <- getOmdamU1(inj = 5e4, warmUp = NWU_U1)
+  expect_equal(OM$Dam$RunOptions$WarmUpQover_m3, rep(0, NWU_U1))
+  expect_equal(OM$Dam$Qover_m3, rep(0, NTS_U1 - NWU_U1))
   # the storage is never emptied, which is what the zeros mean here
   expect_equal(
     OM$Dam$RunOptions$WarmUpVsim,
-    VMAX_U1 / 2 + 5e4 * seq_len(NWU_WU)
+    VMAX_U1 / 2 + 5e4 * seq_len(NWU_U1)
   )
 })
 
@@ -827,33 +638,44 @@ test_that("WarmUpQover_m3 of a reservoir is not the inherited routing value
   # withdrawal: the routing of the inflows into the reservoir notifies huge
   # over-abstractions during the warm-up period (9.1e7 and 1.1e6 m3 measured
   # before the fix) while the reservoir itself has no unoperable abstraction
-  OM <- getOMwarmUpU6(withUP = TRUE)
-  expect_equal(length(OM$Dam$RunOptions$WarmUpQover_m3), NWU_WU)
-  expect_equal(OM$Dam$RunOptions$WarmUpQover_m3, rep(0, NWU_WU))
-  expect_equal(OM$Dam$Qover_m3, rep(0, NTS_WU - NWU_WU))
+  OM <- getOmdamU1(withUP = TRUE, upDrafted = TRUE, warmUp = NWU_U1)
+  expect_equal(OM$Dam$RunOptions$WarmUpQover_m3, rep(0, NWU_U1))
+  expect_equal(OM$Dam$Qover_m3, rep(0, NTS_U1 - NWU_U1))
   # the upstream node really feeds the reservoir: the routed inflows of the run
   # period are positive and the storage grows accordingly
   expect_gt(min(OM$Dam$Qinflows_m3), 0)
   expect_equal(
     OM$Dam$Vsim,
-    OM$Dam$RunOptions$WarmUpVsim[NWU_WU] + cumsum(OM$Dam$Qinflows_m3)
+    OM$Dam$RunOptions$WarmUpVsim[NWU_U1] + cumsum(OM$Dam$Qinflows_m3)
   )
 })
 
 test_that("WarmUpQover_m3 is not written when there is no warm-up period #222", {
   # IndPeriod_WarmUp = 0L: the run period starts at the first time step and the
   # whole deficit is reported by Qover_m3 (V0 = Vmax/2 = 5e5 m3 at step 1)
-  OM <- getOMwarmUpU6(inj = -4e5, warmUp = FALSE)
-  expect_equal(OM$Dam$Qover_m3, c(0, 3e5, rep(4e5, NTS_WU - 2)))
+  OM <- getOmdamU1(inj = -4e5)
+  expect_equal(OM$Dam$Qover_m3, c(0, 3e5, rep(4e5, NTS_U1 - 2)))
   expect_equal(length(OM$Dam$RunOptions$WarmUpQover_m3), 0)
   expect_equal(length(OM$Dam$RunOptions$WarmUpVsim), 0)
 })
 
-test_that("RunModel_Reservoir handles a NULL IndPeriod_WarmUp #222", {
+test_that("a NULL IndPeriod_WarmUp works only without a modeled upstream,
+           pre-existing failure of the routing documented here #222", {
   # IndPeriod_WarmUp given as NULL rather than 0L: no warm-up is simulated and
   # nothing breaks in the writing of the warm-up tranches
-  OM <- getOMwarmUpU6(inj = -4e5, nullWarmUp = TRUE)
+  OM <- getOmdamU1(inj = -4e5, warmUp = NWU_U1, nullWarmUp = TRUE)
   expect_equal(OM$Dam$Qover_m3, c(0, 3e5, 4e5))
   expect_equal(length(OM$Dam$RunOptions$WarmUpQover_m3), 0)
   expect_equal(length(OM$Dam$RunOptions$WarmUpVsim), 0)
+  # Note 909252 on #222 (forge.inrae.fr): the same RunOptions with a modeled
+  # upstream node fails inside RunModel_Routing, which does not tolerate a
+  # missing IndPeriod_WarmUp element. This is a pre-existing failure that this
+  # lot does not correct; it is asserted here so that the fix of that defect is
+  # not missed when it comes
+  expect_error(getOmdamU1(
+    inj = -4e5,
+    withUP = TRUE,
+    warmUp = NWU_U1,
+    nullWarmUp = TRUE
+  ))
 })

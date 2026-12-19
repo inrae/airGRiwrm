@@ -107,3 +107,75 @@ get_OM <- function(
   }
   RunModel(InputsModel, RunOptions = RunOptions, Param = Param)
 }
+
+#' Network with an unmodeled direct injection `Inj` feeding one or more
+#' reservoirs in series, drained to the gauged catchment `Gauged`. Used by the
+#' tests of the ignored `length` of a direct injection (#223) and of the unused
+#' `Qmin` of a reservoir (#223)
+#' @param damIds [character] ids of the reservoirs, from upstream to downstream
+#' @param injLength [numeric] `length` declared for the `Inj` row (km)
+#' @param damDown [character] downstream node of the last reservoir (`NA` when it
+#'        is the downstream end of the network)
+#' @param toReservoir [logical] `FALSE` removes the reservoirs: the injection
+#'        then feeds the `Gauged` catchment directly
+#' @param damDiversion [logical] add an abstraction Diversion row on each reservoir
+#' @param riverDiversion [logical] add a Diversion row on the `Gauged` node
+#' @param gaugedArea [numeric] area of the `Gauged` catchment (km2)
+nodesInjToReservoir <- function(
+  damIds = "Dam",
+  injLength = 0,
+  damDown = "Gauged",
+  toReservoir = TRUE,
+  damDiversion = FALSE,
+  riverDiversion = FALSE,
+  gaugedArea = 150
+) {
+  if (!toReservoir) {
+    damIds <- character(0)
+  }
+  nDam <- length(damIds)
+  nodes <- data.frame(
+    id = c("Inj", damIds, "Gauged"),
+    # the injection feeds the first reservoir, or the catchment when the network
+    # has none; the last reservoir feeds `damDown`
+    down = c(
+      if (nDam > 0) damIds else "Gauged",
+      if (nDam > 0) damDown,
+      NA_character_
+    ),
+    # a reservoir that is the downstream end of the network must have `length = NA`
+    length = c(
+      injLength,
+      rep(if (is.na(damDown)) NA_real_ else 0, nDam),
+      NA_real_
+    ),
+    area = c(rep(NA_real_, nDam + 1), gaugedArea),
+    model = c(
+      NA_character_,
+      rep("RunModel_Reservoir", nDam),
+      "RunModel_GR4J"
+    ),
+    stringsAsFactors = FALSE
+  )
+  divIds <- character(0)
+  if (damDiversion) {
+    divIds <- c(divIds, damIds)
+  }
+  if (riverDiversion) {
+    divIds <- c(divIds, "Gauged")
+  }
+  if (length(divIds) > 0) {
+    nodes <- rbind(
+      nodes,
+      data.frame(
+        id = divIds,
+        down = rep(NA_character_, length(divIds)),
+        length = rep(NA_real_, length(divIds)),
+        area = rep(NA_real_, length(divIds)),
+        model = rep("Diversion", length(divIds)),
+        stringsAsFactors = FALSE
+      )
+    )
+  }
+  return(nodes)
+}
