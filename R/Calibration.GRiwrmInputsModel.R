@@ -1,7 +1,11 @@
 #' @param useUpstreamQsim boolean describing if simulated (`TRUE`) or
 #' observed (`FALSE`) flows are used for calibration. Default is `TRUE`
 #' @param forceReservoirObs boolean indicating if reservoir observed flows
-#' must be forced during the model run. Default is `TRUE` (See details of
+#' must be forced during the model run. Default is `TRUE` (`FALSE` in
+#' [RunModel.GRiwrmInputsModel]). When `TRUE`, the volume conservation of the
+#' reservoir nodes is not handled whenever the reservoir is empty or overflowing,
+#' so that the simulated flows correspond exactly to the flows targeted by
+#' `Qrelease` and the volume balance of the network is not closed (See details of
 #' [RunModel_Reservoir])
 #' @rdname Calibration
 #' @export
