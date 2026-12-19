@@ -205,22 +205,26 @@ test_that("RunModel.Supervisor should be able to run without warm-up period", {
   })
 })
 
-# #220: the network of the ticket MRE: a reservoir node (BPV) fed by unmodeled
-# direct injections and carrying a Diversion row, plus one GR4J node so that the
-# supervisor has a node with a Qsim to store.
+# #220: the network of the MRE of the ticket: a reservoir node (`Dam`) fed by
+# unmodeled direct injections (the injection `Inj` and the withdrawal `WDR`) and
+# carrying a Diversion row, plus one GR4J node so that the supervisor has a node
+# with a Qsim to store.
 # Analytic expectations (daily step, no warm-up, V0 = Vmax/2):
 #   Vsim    = 1118643/2 + 400000 - 110000 - 290000 = 559321.5 at every step
 #   Qdiv_m3 = 290000 (the demand) and Qsim_m3 = 0 (Qrelease = 0)
-setupReservoirDiversion <- function(divOutlet = NA, warmUp = 0L) {
-  nTS <- 10L
-  datesR <- seq(
-    as.POSIXct("2020-01-01", tz = "UTC"),
-    by = "day",
-    length.out = nTS
-  )
+# Daily series shared by the deterministic fixtures of this file, long enough
+# for all of them; the time steps of a fixture are taken from its beginning
+DATES_SUP <- seq(
+  as.POSIXct("2020-01-01", tz = "UTC"),
+  by = "day",
+  length.out = 15
+)
+
+setupReservoirDiversion <- function(divOutlet = NA, warmUp = 0L, nTS = 10L) {
+  datesR <- DATES_SUP[seq_len(nTS)]
   nodesR <- data.frame(
-    id = c("INJ", "CONS", "BPV", "BPV", "DUMMY"),
-    down = c("BPV", "BPV", NA, divOutlet, NA),
+    id = c("Inj", "WDR", "Dam", "Dam", "DUMMY"),
+    down = c("Dam", "Dam", NA, divOutlet, NA),
     # a Diversion row with a defined downstream node requires a length, zero so
     # that the diverted volume reaches the receiving node at the same time step,
     # and NA when the diverted volume leaves the network
@@ -244,7 +248,7 @@ setupReservoirDiversion <- function(divOutlet = NA, warmUp = 0L) {
   }
   griwrmR <- CreateGRiwrm(nodesR)
   Precip <- PotEvap <- matrix(0, nTS, 1, dimnames = list(NULL, "DUMMY"))
-  Qrelease <- data.frame(BPV = rep(0, nTS))
+  Qrelease <- data.frame(Dam = rep(0, nTS))
   if (!is.na(divOutlet)) {
     # NA release: the receiving reservoir works in pass-through mode
     Qrelease[[divOutlet]] <- rep(NA_real_, nTS)
@@ -256,9 +260,9 @@ setupReservoirDiversion <- function(divOutlet = NA, warmUp = 0L) {
       Precip = Precip,
       PotEvap = PotEvap,
       Qinf = data.frame(
-        INJ = rep(400000, nTS),
-        CONS = rep(-110000, nTS),
-        BPV = rep(-290000, nTS)
+        Inj = rep(400000, nTS),
+        WDR = rep(-110000, nTS),
+        Dam = rep(-290000, nTS)
       ),
       Qrelease = Qrelease
     )
@@ -274,7 +278,7 @@ setupReservoirDiversion <- function(divOutlet = NA, warmUp = 0L) {
     )
   )
   paramR <- list(
-    BPV = c(1118643, 1),
+    Dam = c(1118643, 1),
     DUMMY = c(100, 2, 500, 0.5)
   )
   if (!is.na(divOutlet)) {
@@ -302,15 +306,9 @@ setupReservoirDiversion <- function(divOutlet = NA, warmUp = 0L) {
 #                    (the release is increased by the overflow above Vmax)
 #   RES2 Qinflows_m3 = Qsim_m3 of RES1 (length 0 routing), Vmax = 1e7 with
 #                    Qrelease = 0 gives Vsim = 5000000 + cumsum(Qinflows_m3)
-setupReservoirOnly <- function() {
-  nTS <- 6L
-  datesR <- seq(
-    as.POSIXct("2020-01-01", tz = "UTC"),
-    by = "day",
-    length.out = nTS
-  )
+setupReservoirOnly <- function(nTS = 6L) {
   nodesR <- data.frame(
-    id = c("INJ", "RES1", "RES1", "RES2"),
+    id = c("Inj", "RES1", "RES1", "RES2"),
     down = c("RES1", NA, "RES2", NA),
     length = c(0, NA, 0, NA),
     area = NA_real_,
@@ -321,9 +319,9 @@ setupReservoirOnly <- function() {
   inputsR <- suppressWarnings(
     CreateInputsModel(
       griwrmR,
-      DatesR = datesR,
+      DatesR = DATES_SUP[seq_len(nTS)],
       Qinf = data.frame(
-        INJ = rep(400000, nTS),
+        Inj = rep(400000, nTS),
         RES1 = rep(-100000, nTS)
       ),
       Qrelease = data.frame(
@@ -347,327 +345,14 @@ setupReservoirOnly <- function() {
   ))
 }
 
-runQuiet <- function(expr) {
-  suppressWarnings(suppressMessages(expr))
-}
-
-# names of the numeric items of an OutputsModel for which predicate is TRUE
-itemNamesWhere <- function(OM, pred) {
-  names(OM)[vapply(OM, pred, logical(1))]
-}
-
-# names of the warm-up items restituted in the RunOptions of an OutputsModel
-warmUpItemNames <- function(OM) {
-  grep("^WarmUp", names(OM$RunOptions), value = TRUE)
-}
-
-test_that("RunModel.Supervisor does not apply the Diversion post-process to a reservoir node", {
-  e <- setupReservoirDiversion()
-  OM_Plain <- runQuiet(
-    RunModel(
-      e$InputsModel,
-      RunOptions = e$RunOptions,
-      Param = e$Param
-    )
-  )
-  sv <- CreateSupervisor(e$InputsModel)
-  OM_Supervisor <- runQuiet(
-    RunModel(
-      sv,
-      RunOptions = e$RunOptions,
-      Param = e$Param
-    )
-  )
-  # the abstraction realised by RunModel_Reservoir is kept, not recomputed from
-  # the released flow by the river rule of RunModel_Diversion
-  expect_equal(OM_Supervisor[["BPV"]]$Qdiv_m3, rep(290000, e$nTS))
-  expect_equal(OM_Supervisor[["BPV"]]$Vsim, rep(559321.5, e$nTS))
-  expect_equal(OM_Supervisor[["BPV"]]$Qsim_m3, rep(0, e$nTS))
-  # the supervised outputs of the reservoir node are the ones of the plain path
-  expect_equal(
-    sort(names(OM_Supervisor[["BPV"]])),
-    sort(names(OM_Plain[["BPV"]]))
-  )
-  lapply(
-    setdiff(names(OM_Supervisor[["BPV"]]), c("RunOptions", "StateEnd")),
-    function(nm) {
-      expect_equal(
-        OM_Supervisor[["BPV"]][[nm]],
-        OM_Plain[["BPV"]][[nm]],
-        info = nm
-      )
-    }
-  )
-  # the Diversion post-process used to write Qsim_m3 / sum(BasinAreas) = NaN
-  nanItems <- itemNamesWhere(
-    OM_Supervisor[["BPV"]],
-    function(v) is.numeric(v) && any(is.nan(v))
-  )
-  expect_equal(nanItems, character(0))
-})
-
-test_that("RunModel.Supervisor with a controller on the Qdiv of a reservoir node
-           realises the demanded abstraction", {
-  e <- setupReservoirDiversion()
-  OM_Plain <- runQuiet(
-    RunModel(
-      e$InputsModel,
-      RunOptions = e$RunOptions,
-      Param = e$Param
-    )
-  )
-  sv <- CreateSupervisor(e$InputsModel)
-  # the sign convention of a Qdiv controller is the one of a DirectInjection:
-  # a negative U abstracts water (see setDataToLocation)
-  invisible(
-    CreateController(
-      sv,
-      ctrl.id = "alimStock",
-      Y = "BPV$Vsim",
-      U = "BPV$Qdiv",
-      FUN = function(y) {
-        rep(-290000, length(y))
-      }
-    )
-  )
-  OM_Supervisor <- runQuiet(
-    RunModel(
-      sv,
-      RunOptions = e$RunOptions,
-      Param = e$Param
-    )
-  )
-  expect_equal(OM_Supervisor[["BPV"]]$Qdiv_m3, rep(290000, e$nTS))
-  expect_equal(OM_Supervisor[["BPV"]]$Vsim, rep(559321.5, e$nTS))
-  expect_equal(
-    OM_Supervisor[["BPV"]]$Qdiv_m3,
-    OM_Plain[["BPV"]]$Qdiv_m3
-  )
-  expect_equal(OM_Supervisor[["BPV"]]$Vsim, OM_Plain[["BPV"]]$Vsim)
-})
-
-test_that("RunModel.Supervisor propagates the volume diverted by a reservoir node
-           to the outlet of its diversion", {
-  e <- setupReservoirDiversion(divOutlet = "LAKE")
-  OM_Plain <- runQuiet(
-    RunModel(
-      e$InputsModel,
-      RunOptions = e$RunOptions,
-      Param = e$Param
-    )
-  )
-  sv <- CreateSupervisor(e$InputsModel)
-  OM_Supervisor <- runQuiet(
-    RunModel(
-      sv,
-      RunOptions = e$RunOptions,
-      Param = e$Param
-    )
-  )
-  # the receiving node gets the abstraction realised by RunModel_Reservoir, not
-  # the one recomputed from the released flow
-  expect_equal(OM_Supervisor[["LAKE"]]$Qinflows_m3, rep(290000, e$nTS))
-  expect_equal(
-    OM_Supervisor[["LAKE"]]$Qinflows_m3,
-    OM_Plain[["LAKE"]]$Qinflows_m3
-  )
-  expect_equal(
-    sum(OM_Supervisor[["LAKE"]]$Qinflows_m3),
-    sum(OM_Supervisor[["BPV"]]$Qdiv_m3)
-  )
-})
-
-test_that("RunModel.Supervisor archives the outputs of a reservoir that has no modeled upstream", {
-  # the configuration that used to fail with
-  # "number of items to replace is not a multiple of replacement length": the
-  # reservoir is fed only by unmodeled direct injections, so the model of the
-  # node has no routed inflow to return for the archived Qinflows_m3 item
-  e <- setupReservoirDiversion()
-  sv <- CreateSupervisor(e$InputsModel)
-  errorMessage <- tryCatch(
-    {
-      OM_Supervisor <- runQuiet(
-        RunModel(
-          sv,
-          RunOptions = e$RunOptions,
-          Param = e$Param
-        )
-      )
-      NULL
-    },
-    error = function(e) {
-      conditionMessage(e)
-    }
-  )
-  expect_null(
-    errorMessage,
-    info = paste("supervised run failed:", errorMessage)
-  )
-  # an item that is not produced by the model is not archived, and is not
-  # restituted as an all-NA series either
-  archivedNA <- itemNamesWhere(
-    OM_Supervisor[["BPV"]],
-    function(v) is.numeric(v) && all(is.na(v))
-  )
-  expect_equal(archivedNA, character(0))
-})
-
-test_that("RunModel.Supervisor restitutes the warm-up items of the model of a node", {
-  # same network as the MRE of the ticket, with a warm-up tranche before the run
-  # period: the supervised path runs the warm-up in a separate pass and used to
-  # drop every warm-up item produced by the model of a node except Qsim_m3 (#220)
-  e <- setupReservoirDiversion(warmUp = 5L)
-  OM_Plain <- runQuiet(
-    RunModel(
-      e$InputsModel,
-      RunOptions = e$RunOptions,
-      Param = e$Param
-    )
-  )
-  sv <- CreateSupervisor(e$InputsModel)
-  OM_Supervisor <- runQuiet(
-    RunModel(
-      sv,
-      RunOptions = e$RunOptions,
-      Param = e$Param
-    )
-  )
-  # analytic expectations of the warm-up tranche, daily time step and V0 = Vmax/2:
-  # the storage is kept at Vmax/2 because the net inflow (400000 - 110000) equals
-  # the abstracted demand, and Qrelease = 0 keeps the whole remaining volume
-  expect_equal(OM_Supervisor[["BPV"]]$RunOptions$WarmUpVsim, rep(559321.5, 5))
-  expect_equal(OM_Supervisor[["BPV"]]$RunOptions$WarmUpQdiv_m3, rep(290000, 5))
-  expect_equal(OM_Supervisor[["BPV"]]$RunOptions$WarmUpQover_m3, rep(0, 5))
-  expect_equal(OM_Supervisor[["BPV"]]$RunOptions$WarmUpQsim_m3, rep(0, 5))
-  # item by item, the warm-up items of the supervised path are the ones of the
-  # plain path: same names, same values, for every node of the network
-  expect_equal(names(OM_Supervisor), names(OM_Plain))
-  for (id in names(OM_Plain)) {
-    expect_equal(
-      sort(names(OM_Supervisor[[id]])),
-      sort(names(OM_Plain[[id]])),
-      info = id
-    )
-    expect_equal(
-      warmUpItemNames(OM_Supervisor[[id]]),
-      warmUpItemNames(OM_Plain[[id]]),
-      info = id
-    )
-    for (warmUpItem in warmUpItemNames(OM_Plain[[id]])) {
-      expect_equal(
-        OM_Supervisor[[id]]$RunOptions[[warmUpItem]],
-        OM_Plain[[id]]$RunOptions[[warmUpItem]],
-        info = paste(id, warmUpItem)
-      )
-    }
-  }
-})
-
-test_that("RunModel.Supervisor runs a network in which no node produces Qsim", {
-  # the configuration that used to fail with "non-numeric matrix extent": the
-  # number of rows of the matrices used to archive the step by step outputs was
-  # taken from the Qsim item of the nodes, an item that no node of this network
-  # produces (#220)
-  e <- setupReservoirOnly()
-  OM_Plain <- runQuiet(
-    RunModel(
-      e$InputsModel,
-      RunOptions = e$RunOptions,
-      Param = e$Param
-    )
-  )
-  sv <- CreateSupervisor(e$InputsModel)
-  OM_Supervisor <- runQuiet(
-    RunModel(
-      sv,
-      RunOptions = e$RunOptions,
-      Param = e$Param
-    )
-  )
-  expect_equal(OM_Supervisor[["RES1"]]$Qdiv_m3, rep(1e5, e$nTS))
-  expect_equal(
-    OM_Supervisor[["RES1"]]$Vsim,
-    c(6e5, 7e5, 8e5, 9e5, 1e6, 1e6)
-  )
-  expect_equal(
-    OM_Supervisor[["RES1"]]$Qsim_m3,
-    c(2e5, 2e5, 2e5, 2e5, 2e5, 3e5)
-  )
-  expect_equal(OM_Supervisor[["RES1"]]$Qover_m3, rep(0, e$nTS))
-  # the downstream reservoir has a modeled upstream, so it returns its inflows
-  expect_equal(
-    OM_Supervisor[["RES2"]]$Qinflows_m3,
-    c(2e5, 2e5, 2e5, 2e5, 2e5, 3e5)
-  )
-  expect_equal(
-    OM_Supervisor[["RES2"]]$Vsim,
-    c(5.2e6, 5.4e6, 5.6e6, 5.8e6, 6e6, 6.3e6)
-  )
-  # no item archived for a reservoir of such a network is restituted as an
-  # all-NA series
-  archivedNA <- itemNamesWhere(
-    OM_Supervisor[["RES1"]],
-    function(v) is.numeric(v) && all(is.na(v))
-  )
-  expect_equal(archivedNA, character(0))
-  # item by item, the supervised outputs are the ones of the plain path
-  expect_equal(names(OM_Supervisor), names(OM_Plain))
-  for (id in names(OM_Plain)) {
-    expect_equal(
-      sort(names(OM_Supervisor[[id]])),
-      sort(names(OM_Plain[[id]])),
-      info = id
-    )
-    for (outputItem in setdiff(names(OM_Plain[[id]]), c("RunOptions"))) {
-      expect_equal(
-        OM_Supervisor[[id]][[outputItem]],
-        OM_Plain[[id]][[outputItem]],
-        info = paste(id, outputItem)
-      )
-    }
-  }
-})
-
-test_that("RunModel.Supervisor should be able to run with Yinit", {
-  sv <- CreateSupervisor(InputsModel)
-  CreateController(
-    sv,
-    "Controller1",
-    Y = c("54002"),
-    U = c("R1"),
-    FUN = function(Y) -Y
-  )
-  RO <- CreateRunOptions(
-    InputsModel,
-    IndPeriod_WarmUp = 0L,
-    IndPeriod_Run = 1:165
-  )
-  Param <- ParamMichel
-  Param$`54057`[1] <- 0.01 # Low velocity to having several time steps in the lag
-  Yinit <- lapply(sv$controllers, function(ctrl) {
-    matrix(123, nrow = sv$.TimeStep, ncol = length(ctrl$Ynodes))
-  })
-  OM_Supervisor <- RunModel(
-    sv,
-    RunOptions = RO,
-    Param = Param,
-    Yinit = Yinit
-  )
-  expect_equal(attr(OM_Supervisor, "Qm3s")[1, "R1"], -123 / 86400)
-})
-
 #' #220: a network where every node but the headwater one has a modeled
 #' upstream, with a warm-up tranche before the run period: GR4J `GRUP` feeds
 #' GR4J `GROUT` (a GR node with a modeled upstream, whose run period carries the
 #' routing items `QsimDown` and `Qover_m3`), which feeds the routing-only node
 #' `LAG` (`RunModel_Lag`, a routed node without a runoff model), which feeds the
-#' reservoir `DAM`. Daily time step, 15 time steps, 5 of them in the warm-up.
+#' reservoir `DAM`. Daily time step, `nTS` time steps, `warmUp` of them in the
+#' warm-up.
 setupModeledUpstream <- function(nTS = 15L, warmUp = 5L) {
-  datesR <- seq(
-    as.POSIXct("2020-01-01", tz = "UTC"),
-    by = "day",
-    length.out = nTS
-  )
   nodesU <- data.frame(
     id = c("GRUP", "GROUT", "LAG", "DAM"),
     down = c("GROUT", "LAG", "DAM", NA),
@@ -689,7 +374,7 @@ setupModeledUpstream <- function(nTS = 15L, warmUp = 5L) {
   inputsU <- suppressWarnings(
     CreateInputsModel(
       griwrmU,
-      DatesR = datesR,
+      DatesR = DATES_SUP[seq_len(nTS)],
       Precip = Precip,
       PotEvap = PotEvap,
       Qrelease = data.frame(DAM = rep(1e5, nTS))
@@ -720,103 +405,309 @@ setupModeledUpstream <- function(nTS = 15L, warmUp = 5L) {
   ))
 }
 
-test_that("RunModel.Supervisor restitutes the warm-up items of a network with modeled upstream nodes", {
-  # the warm-up items restituted under supervision are not only the ones of the
-  # reservoirs and direct injections networks: the items written during the
-  # warm-up by the model of every node, including the routed nodes that have a
-  # modeled upstream, must be restituted with the same name and value as in the
-  # plain path (#220)
-  e <- setupModeledUpstream()
-  OM_Plain <- runQuiet(
-    RunModel(
-      e$InputsModel,
-      RunOptions = e$RunOptions,
-      Param = e$Param
-    )
-  )
+runQuiet <- function(expr) {
+  suppressWarnings(suppressMessages(expr))
+}
+
+#' Run the fixture built by one of the `setup*` functions on both paths: the
+#' plain [RunModel.GRiwrmInputsModel] one and the supervised one (#220)
+#' @param with [function] called with the [Supervisor][CreateSupervisor] object,
+#'        to declare controllers before the supervised run
+runBothPaths <- function(e, with = NULL) {
+  omPlain <- runQuiet(RunModel(
+    e$InputsModel,
+    RunOptions = e$RunOptions,
+    Param = e$Param
+  ))
   sv <- CreateSupervisor(e$InputsModel)
-  OM_Supervisor <- runQuiet(
-    RunModel(
+  if (!is.null(with)) {
+    with(sv)
+  }
+  return(list(
+    Plain = omPlain,
+    Supervisor = runQuiet(RunModel(
       sv,
       RunOptions = e$RunOptions,
       Param = e$Param
+    ))
+  ))
+}
+
+# names of the numeric items of an OutputsModel for which predicate is TRUE
+itemNamesWhere <- function(OM, pred) {
+  names(OM)[vapply(OM, pred, logical(1))]
+}
+
+# names of the warm-up items restituted in the RunOptions of an OutputsModel
+warmUpItemNames <- function(OM) {
+  grep("^WarmUp", names(OM$RunOptions), value = TRUE)
+}
+
+#' Item by item comparison of the supervised outputs and of the ones of the
+#' plain path (#220)
+#' @param e [list] fixture built by one of the `setup*` functions, to know which
+#'        nodes have a runoff model of their own
+#' @param items [character] `run` for the items of the run period, `warmUp` for
+#'        the items of the warm-up period returned in the `RunOptions` item
+#' @param warmUpLen [integer] expected length of the warm-up items
+comparePaths <- function(
+  e,
+  omPlain,
+  omSup,
+  items = c("run", "warmUp"),
+  warmUpLen = NULL
+) {
+  items <- match.arg(items)
+  expect_equal(names(omSup), names(omPlain))
+  for (id in names(omPlain)) {
+    # every item of the plain path is restituted. A routed node that has no
+    # runoff model of its own additionally gets a `Qsim` item in the supervised
+    # path, derived from the archived series: a pre-existing difference out of
+    # the scope of #220, hence the allowance for such a node
+    expect_equal(
+      setdiff(names(omPlain[[id]]), names(omSup[[id]])),
+      character(0),
+      info = id
     )
-  )
-  expect_equal(names(OM_Supervisor), names(OM_Plain))
-  # the GR node with a modeled upstream does carry the routing items
-  expect_true(all(c("QsimDown", "Qover_m3") %in% names(OM_Plain[["GROUT"]])))
-  for (id in names(OM_Plain)) {
-    plainItems <- warmUpItemNames(OM_Plain[[id]])
-    supItems <- warmUpItemNames(OM_Supervisor[[id]])
-    expect_gt(length(plainItems), 0)
+    extraItems <- setdiff(names(omSup[[id]]), names(omPlain[[id]]))
     if (inherits(e$InputsModel[[id]], "GR")) {
-      # for a node with a runoff model, the sets of warm-up items are identical
-      expect_equal(sort(supItems), sort(plainItems), info = id)
+      expect_equal(extraItems, character(0), info = id)
     } else {
-      # for the routed nodes without a runoff model, the supervised path
-      # additionally derives `WarmUpQsim` from the archived series (the item is
-      # dropped by RunModel_Reservoir and written with the areas of the routing
-      # step in the plain path): a pre-existing difference out of the scope of
-      # #220, hence the inclusion check. The items written by the model of the
-      # node are the ones restituted by #220 and must be there
-      expect_true(all(plainItems %in% supItems))
-      modelItems <- if (id == "DAM") {
-        c("WarmUpVsim", "WarmUpQover_m3", "WarmUpQsim_m3")
-      } else {
-        c("WarmUpQover_m3", "WarmUpQsim_m3")
-      }
-      expect_true(all(modelItems %in% supItems))
+      expect_true(all(extraItems %in% "Qsim"), info = id)
     }
-    for (warmUpItem in plainItems) {
+    if (items == "run") {
+      shared <- setdiff(names(omPlain[[id]]), "RunOptions")
+      getItem <- function(om, nm) om[[id]][[nm]]
+    } else {
+      shared <- warmUpItemNames(omPlain[[id]])
+      expect_gt(length(shared), 0)
+      supItems <- warmUpItemNames(omSup[[id]])
+      if (inherits(e$InputsModel[[id]], "GR")) {
+        # for a node with a runoff model, the sets of warm-up items are identical
+        expect_equal(sort(supItems), sort(shared), info = id)
+      } else {
+        # for the routed nodes without a runoff model, the supervised path
+        # additionally derives `WarmUpQsim` from the archived series (the item is
+        # dropped by RunModel_Reservoir and written with the areas of the routing
+        # step in the plain path): the items written by the model of the node are
+        # the ones restituted by #220 and must all be there
+        expect_true(all(shared %in% supItems), info = id)
+        expect_true(all(setdiff(supItems, shared) %in% "WarmUpQsim"), info = id)
+      }
+      getItem <- function(om, nm) om[[id]]$RunOptions[[nm]]
+    }
+    for (nm in shared) {
+      if (!is.null(warmUpLen)) {
+        expect_equal(
+          length(getItem(omSup, nm)),
+          warmUpLen,
+          info = paste(id, nm)
+        )
+      }
       expect_equal(
-        length(OM_Supervisor[[id]]$RunOptions[[warmUpItem]]),
-        e$warmUp,
-        info = paste(id, warmUpItem)
-      )
-      expect_equal(
-        OM_Supervisor[[id]]$RunOptions[[warmUpItem]],
-        OM_Plain[[id]]$RunOptions[[warmUpItem]],
-        info = paste(id, warmUpItem)
+        getItem(omSup, nm),
+        getItem(omPlain, nm),
+        info = paste(id, nm)
       )
     }
   }
+}
+
+test_that("RunModel.Supervisor does not apply the Diversion post-process to a reservoir node #220", {
+  e <- setupReservoirDiversion()
+  om <- runBothPaths(e)
+  # the abstraction realised by RunModel_Reservoir is kept, not recomputed from
+  # the released flow by the river rule of RunModel_Diversion
+  expect_equal(om$Supervisor[["Dam"]]$Qdiv_m3, rep(290000, e$nTS))
+  expect_equal(om$Supervisor[["Dam"]]$Vsim, rep(559321.5, e$nTS))
+  expect_equal(om$Supervisor[["Dam"]]$Qsim_m3, rep(0, e$nTS))
+  # the Diversion post-process used to write Qsim_m3 / sum(BasinAreas) = NaN
+  expect_equal(
+    itemNamesWhere(
+      om$Supervisor[["Dam"]],
+      function(v) is.numeric(v) && any(is.nan(v))
+    ),
+    character(0)
+  )
+  # and the supervised outputs are the ones of the plain path, item by item
+  comparePaths(e, om$Plain, om$Supervisor, items = "run")
 })
 
-test_that("RunModel.Supervisor restitutes QsimDown of a routed node that has no runoff model", {
+test_that("RunModel.Supervisor with a controller on the Qdiv of a reservoir node
+           realises the demanded abstraction #220", {
+  e <- setupReservoirDiversion()
+  # the sign convention of a Qdiv controller is the one of a DirectInjection:
+  # a negative U abstracts water (see setDataToLocation)
+  om <- runBothPaths(e, with = function(sv) {
+    invisible(CreateController(
+      sv,
+      ctrl.id = "alimStock",
+      Y = "Dam$Vsim",
+      U = "Dam$Qdiv",
+      FUN = function(y) {
+        rep(-290000, length(y))
+      }
+    ))
+  })
+  expect_equal(om$Supervisor[["Dam"]]$Qdiv_m3, rep(290000, e$nTS))
+  expect_equal(om$Supervisor[["Dam"]]$Vsim, rep(559321.5, e$nTS))
+  expect_equal(om$Supervisor[["Dam"]]$Qdiv_m3, om$Plain[["Dam"]]$Qdiv_m3)
+  expect_equal(om$Supervisor[["Dam"]]$Vsim, om$Plain[["Dam"]]$Vsim)
+})
+
+test_that("RunModel.Supervisor propagates the volume diverted by a reservoir node
+           to the outlet of its diversion #220", {
+  e <- setupReservoirDiversion(divOutlet = "LAKE")
+  om <- runBothPaths(e)
+  # the receiving node gets the abstraction realised by RunModel_Reservoir, not
+  # the one recomputed from the released flow
+  expect_equal(om$Supervisor[["LAKE"]]$Qinflows_m3, rep(290000, e$nTS))
+  expect_equal(
+    om$Supervisor[["LAKE"]]$Qinflows_m3,
+    om$Plain[["LAKE"]]$Qinflows_m3
+  )
+  expect_equal(
+    sum(om$Supervisor[["LAKE"]]$Qinflows_m3),
+    sum(om$Supervisor[["Dam"]]$Qdiv_m3)
+  )
+})
+
+test_that("RunModel.Supervisor archives the outputs of a reservoir that has no
+           modeled upstream #220", {
+  # the configuration that used to fail with
+  # "number of items to replace is not a multiple of replacement length": the
+  # reservoir is fed only by unmodeled direct injections, so the model of the
+  # node has no routed inflow to return for the archived Qinflows_m3 item
+  e <- setupReservoirDiversion()
+  sv <- CreateSupervisor(e$InputsModel)
+  omSupervisor <- expect_no_error(runQuiet(RunModel(
+    sv,
+    RunOptions = e$RunOptions,
+    Param = e$Param
+  )))
+  # an item that is not produced by the model is not archived, and is not
+  # restituted as an all-NA series either
+  archivedNA <- itemNamesWhere(
+    omSupervisor[["Dam"]],
+    function(v) is.numeric(v) && all(is.na(v))
+  )
+  expect_equal(archivedNA, character(0))
+})
+
+test_that("RunModel.Supervisor restitutes the warm-up items written by the model
+           of every node #220", {
+  # the supervised path runs the warm-up in a separate pass and used to drop
+  # every warm-up item produced by the model of a node except Qsim_m3 (#220).
+  # Two networks: reservoirs and direct injections, and a chain of nodes that
+  # all have a modeled upstream (a GR node with upstream basins and a routed
+  # node without a runoff model)
+  fixtures <- list(setupReservoirDiversion(warmUp = 5L), setupModeledUpstream())
+  runs <- lapply(fixtures, runBothPaths)
+  for (i in seq_along(fixtures)) {
+    comparePaths(
+      fixtures[[i]],
+      runs[[i]]$Plain,
+      runs[[i]]$Supervisor,
+      items = "warmUp",
+      warmUpLen = 5L
+    )
+  }
+  # analytic expectations of the warm-up tranche of the network of the MRE, with
+  # a daily time step and V0 = Vmax/2: the storage is kept at Vmax/2 because the
+  # net inflow (400000 - 110000) equals the abstracted demand, and Qrelease = 0
+  # keeps the whole remaining volume
+  warmUpItems <- runs[[1]]$Supervisor[["Dam"]]$RunOptions
+  expect_equal(warmUpItems$WarmUpVsim, rep(559321.5, 5))
+  expect_equal(warmUpItems$WarmUpQdiv_m3, rep(290000, 5))
+  expect_equal(warmUpItems$WarmUpQover_m3, rep(0, 5))
+  expect_equal(warmUpItems$WarmUpQsim_m3, rep(0, 5))
+})
+
+test_that("RunModel.Supervisor runs a network in which no node produces Qsim #220", {
+  # the configuration that used to fail with "non-numeric matrix extent": the
+  # number of rows of the matrices used to archive the step by step outputs was
+  # taken from the Qsim item of the nodes, an item that no node of this network
+  # produces (#220)
+  e <- setupReservoirOnly()
+  om <- runBothPaths(e)
+  expect_equal(om$Supervisor[["RES1"]]$Qdiv_m3, rep(1e5, e$nTS))
+  expect_equal(
+    om$Supervisor[["RES1"]]$Vsim,
+    c(6e5, 7e5, 8e5, 9e5, 1e6, 1e6)
+  )
+  expect_equal(
+    om$Supervisor[["RES1"]]$Qsim_m3,
+    c(2e5, 2e5, 2e5, 2e5, 2e5, 3e5)
+  )
+  expect_equal(om$Supervisor[["RES1"]]$Qover_m3, rep(0, e$nTS))
+  # the downstream reservoir has a modeled upstream, so it returns its inflows
+  expect_equal(
+    om$Supervisor[["RES2"]]$Qinflows_m3,
+    c(2e5, 2e5, 2e5, 2e5, 2e5, 3e5)
+  )
+  expect_equal(
+    om$Supervisor[["RES2"]]$Vsim,
+    c(5.2e6, 5.4e6, 5.6e6, 5.8e6, 6e6, 6.3e6)
+  )
+  # no item archived for a reservoir of such a network is restituted as an
+  # all-NA series
+  archivedNA <- itemNamesWhere(
+    om$Supervisor[["RES1"]],
+    function(v) is.numeric(v) && all(is.na(v))
+  )
+  expect_equal(archivedNA, character(0))
+  # item by item, the supervised outputs are the ones of the plain path
+  comparePaths(e, om$Plain, om$Supervisor, items = "run")
+})
+
+test_that("RunModel.Supervisor should be able to run with Yinit", {
+  sv <- CreateSupervisor(InputsModel)
+  CreateController(
+    sv,
+    "Controller1",
+    Y = c("54002"),
+    U = c("R1"),
+    FUN = function(Y) -Y
+  )
+  RO <- CreateRunOptions(
+    InputsModel,
+    IndPeriod_WarmUp = 0L,
+    IndPeriod_Run = 1:165
+  )
+  Param <- ParamMichel
+  Param$`54057`[1] <- 0.01 # Low velocity to having several time steps in the lag
+  Yinit <- lapply(sv$controllers, function(ctrl) {
+    matrix(123, nrow = sv$.TimeStep, ncol = length(ctrl$Ynodes))
+  })
+  OM_Supervisor <- RunModel(
+    sv,
+    RunOptions = RO,
+    Param = Param,
+    Yinit = Yinit
+  )
+  expect_equal(attr(OM_Supervisor, "Qm3s")[1, "R1"], -123 / 86400)
+})
+
+test_that("RunModel.Supervisor restitutes QsimDown of a routed node that has no
+           runoff model #220", {
   # `QsimDown` is archived for every node with a modeled upstream, not only for
   # the nodes with a runoff model: without it, the supervised run left on this
   # item the value of the last supervised time step, instead of the whole series
   # returned by the plain path (#220)
   e <- setupModeledUpstream()
-  OM_Plain <- runQuiet(
-    RunModel(
-      e$InputsModel,
-      RunOptions = e$RunOptions,
-      Param = e$Param
-    )
-  )
-  sv <- CreateSupervisor(e$InputsModel)
-  OM_Supervisor <- runQuiet(
-    RunModel(
-      sv,
-      RunOptions = e$RunOptions,
-      Param = e$Param
-    )
-  )
+  om <- runBothPaths(e)
   for (id in c("LAG", "DAM")) {
-    # the item exists in both paths and has the length of the run period, not
-    # the single time step left by the step by step loop
-    expect_true("QsimDown" %in% names(OM_Plain[[id]]))
-    expect_true("QsimDown" %in% names(OM_Supervisor[[id]]))
-    expect_equal(length(OM_Supervisor[[id]]$QsimDown), e$nRun)
+    # the item has the length of the run period, not the single time step left by
+    # the step by step loop
+    expect_equal(length(om$Supervisor[[id]]$QsimDown), e$nRun)
     expect_equal(
-      OM_Supervisor[[id]]$QsimDown,
-      OM_Plain[[id]]$QsimDown,
+      om$Supervisor[[id]]$QsimDown,
+      om$Plain[[id]]$QsimDown,
       info = id
     )
-    expect_false(any(is.na(OM_Supervisor[[id]]$QsimDown)))
+    expect_false(any(is.na(om$Supervisor[[id]]$QsimDown)))
   }
   # such a node has no runoff contribution of its own: the item is the series of
   # zeros returned by the plain path, restituted for the whole run period
-  expect_equal(OM_Supervisor[["LAG"]]$QsimDown, rep(0, e$nRun))
+  expect_equal(om$Supervisor[["LAG"]]$QsimDown, rep(0, e$nRun))
 })
