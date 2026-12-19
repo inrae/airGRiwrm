@@ -108,9 +108,13 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
 
   # Set Outputs to archive for final restitution
   outputVars <- lapply(SD_Ids, function(id) {
-    ov <- c("Qsim_m3", "Qover_m3")
+    # QsimDown is archived for every SD node, not only GR ones: the model of a
+    # routed node, including a reservoir with a modelled upstream node, returns
+    # this item for the whole period in the plain path, whereas the step by step
+    # run leaves on it the value of the last time step only (#220)
+    ov <- c("Qsim_m3", "Qover_m3", "QsimDown")
     if (inherits(x$InputsModel[[id]], "GR")) {
-      ov <- c(ov, "Qsim", "QsimDown")
+      ov <- c(ov, "Qsim")
     }
     if (x$InputsModel[[id]]$hasDiversion) {
       ov <- c(ov, "Qdiv_m3")
@@ -142,7 +146,11 @@ RunModel.Supervisor <- function(x, RunOptions, Param, Yinit = NULL, ...) {
   }
 
   # Store OutputsModel for step by step simulation
-  x$storedOutputs <- initStoredOutputs(x, outputVars)
+  x$storedOutputs <- initStoredOutputs(
+    x,
+    outputVars,
+    nRow = length(IndPeriod_Run)
+  )
 
   message("Processing: 0%", appendLF = FALSE)
   iProgressSteps <- round(length(lSuperTS) * seq(0.1, 0.9, 0.1))

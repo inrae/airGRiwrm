@@ -289,6 +289,64 @@ setupReservoirDiversion <- function(divOutlet = NA, warmUp = 0L) {
   ))
 }
 
+# #220: a network with no node producing a Qsim item: two reservoirs in series
+# fed by an unmodelled direct injection, the upstream one carrying a Diversion
+# row. No GR4J node is left as a fallback: the time step of the model is derived
+# from the dates of the inputs (#216).
+# Analytic expectations (daily time step, Vmax = 1e6 and V0 = Vmax/2 for RES1,
+# inflow +400000, demand 100000 abstracted by the Diversion row of RES1, targeted
+# release 200000):
+#   RES1 Qdiv_m3   = 100000 at every time step
+#   RES1 Vsim      = 600000, 700000, 800000, 900000, 1000000, 1000000
+#   RES1 Qsim_m3   = 200000 at the first five time steps, 300000 at the sixth
+#                    (the release is increased by the overflow above Vmax)
+#   RES2 Qinflows_m3 = Qsim_m3 of RES1 (length 0 routing), Vmax = 1e7 with
+#                    Qrelease = 0 gives Vsim = 5000000 + cumsum(Qinflows_m3)
+setupReservoirOnly <- function() {
+  nTS <- 6L
+  datesR <- seq(
+    as.POSIXct("2020-01-01", tz = "UTC"),
+    by = "day",
+    length.out = nTS
+  )
+  nodesR <- data.frame(
+    id = c("INJ", "RES1", "RES1", "RES2"),
+    down = c("RES1", NA, "RES2", NA),
+    length = c(0, NA, 0, NA),
+    area = NA_real_,
+    model = c(NA, "Diversion", "RunModel_Reservoir", "RunModel_Reservoir"),
+    stringsAsFactors = FALSE
+  )
+  griwrmR <- CreateGRiwrm(nodesR)
+  inputsR <- suppressWarnings(
+    CreateInputsModel(
+      griwrmR,
+      DatesR = datesR,
+      Qinf = data.frame(
+        INJ = rep(400000, nTS),
+        RES1 = rep(-100000, nTS)
+      ),
+      Qrelease = data.frame(
+        RES1 = rep(200000, nTS),
+        RES2 = rep(0, nTS)
+      )
+    )
+  )
+  runOptionsR <- suppressWarnings(
+    CreateRunOptions(
+      inputsR,
+      IndPeriod_Run = seq_len(nTS)
+    )
+  )
+  return(list(
+    griwrm = griwrmR,
+    InputsModel = inputsR,
+    RunOptions = runOptionsR,
+    Param = list(RES1 = c(1e6, 1), RES2 = c(1e7, 1)),
+    nTS = nTS
+  ))
+}
+
 runQuiet <- function(expr) {
   suppressWarnings(suppressMessages(expr))
 }
@@ -500,6 +558,71 @@ test_that("RunModel.Supervisor restitutes the warm-up items of the model of a no
         OM_Supervisor[[id]]$RunOptions[[warmUpItem]],
         OM_Plain[[id]]$RunOptions[[warmUpItem]],
         info = paste(id, warmUpItem)
+      )
+    }
+  }
+})
+
+test_that("RunModel.Supervisor runs a network in which no node produces Qsim", {
+  # the configuration that used to fail with "non-numeric matrix extent": the
+  # number of rows of the matrices used to archive the step by step outputs was
+  # taken from the Qsim item of the nodes, an item that no node of this network
+  # produces (#220)
+  e <- setupReservoirOnly()
+  OM_Plain <- runQuiet(
+    RunModel(
+      e$InputsModel,
+      RunOptions = e$RunOptions,
+      Param = e$Param
+    )
+  )
+  sv <- CreateSupervisor(e$InputsModel)
+  OM_Supervisor <- runQuiet(
+    RunModel(
+      sv,
+      RunOptions = e$RunOptions,
+      Param = e$Param
+    )
+  )
+  expect_equal(OM_Supervisor[["RES1"]]$Qdiv_m3, rep(1e5, e$nTS))
+  expect_equal(
+    OM_Supervisor[["RES1"]]$Vsim,
+    c(6e5, 7e5, 8e5, 9e5, 1e6, 1e6)
+  )
+  expect_equal(
+    OM_Supervisor[["RES1"]]$Qsim_m3,
+    c(2e5, 2e5, 2e5, 2e5, 2e5, 3e5)
+  )
+  expect_equal(OM_Supervisor[["RES1"]]$Qover_m3, rep(0, e$nTS))
+  # the downstream reservoir has a modelled upstream, so it returns its inflows
+  expect_equal(
+    OM_Supervisor[["RES2"]]$Qinflows_m3,
+    c(2e5, 2e5, 2e5, 2e5, 2e5, 3e5)
+  )
+  expect_equal(
+    OM_Supervisor[["RES2"]]$Vsim,
+    c(5.2e6, 5.4e6, 5.6e6, 5.8e6, 6e6, 6.3e6)
+  )
+  # no item archived for a reservoir of such a network is restituted as an
+  # all-NA series
+  archivedNA <- itemNamesWhere(
+    OM_Supervisor[["RES1"]],
+    function(v) is.numeric(v) && all(is.na(v))
+  )
+  expect_equal(archivedNA, character(0))
+  # item by item, the supervised outputs are the ones of the plain path
+  expect_equal(names(OM_Supervisor), names(OM_Plain))
+  for (id in names(OM_Plain)) {
+    expect_equal(
+      sort(names(OM_Supervisor[[id]])),
+      sort(names(OM_Plain[[id]])),
+      info = id
+    )
+    for (outputItem in setdiff(names(OM_Plain[[id]]), c("RunOptions"))) {
+      expect_equal(
+        OM_Supervisor[[id]][[outputItem]],
+        OM_Plain[[id]][[outputItem]],
+        info = paste(id, outputItem)
       )
     }
   }
