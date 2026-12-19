@@ -187,6 +187,12 @@ RunModel_Reservoir <- function(InputsModel, RunOptions, Param) {
     iWarmUp <- seq(length(RunOptions$IndPeriod_WarmUp))
     OutputsModel$RunOptions$WarmUpQsim_m3 <- Qsim_m3[iWarmUp]
     OutputsModel$RunOptions$WarmUpVsim <- Vsim[iWarmUp]
+    # Same single writing rule as for `Qover_m3` on the run period: the deficit
+    # of the unmodelled direct abstractions is computed on the whole simulated
+    # period and its warm-up tranche is written here, so that it is never the
+    # value inherited from RunModel_Routing (which notifies the over-abstractions
+    # of the routed inflows) (#222)
+    OutputsModel$RunOptions$WarmUpQover_m3 <- Qover_m3[iWarmUp]
     if (InputsModel$hasDiversion) {
       OutputsModel$RunOptions$WarmUpQdiv_m3 <- Qdiv_m3[iWarmUp]
     }
